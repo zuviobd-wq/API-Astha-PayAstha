@@ -35,6 +35,15 @@ export class User {
   @Column({ name: 'profile_image', type: 'varchar', length: 500, nullable: true })
   profileImage: string | null;
 
+  @Column({ name: 'nid_number', type: 'varchar', length: 50, nullable: true, unique: true })
+  nidNumber: string | null;
+
+  @Column({ name: 'business_name', type: 'varchar', length: 150, nullable: true })
+  businessName: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  address: string | null;
+
   @Column({ name: 'role_id', type: 'integer' })
   roleId: number;
 

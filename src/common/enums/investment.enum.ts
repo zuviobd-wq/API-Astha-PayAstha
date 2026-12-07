@@ -1,0 +1,48 @@
+export enum InvestmentStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+  CANCELLED = 'CANCELLED',
+}
+
+export enum PlanStatus {
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE',
+}
+
+export enum PaymentMethodType {
+  BKASH = 'BKASH',
+  NAGAD = 'NAGAD',
+  ROCKET = 'ROCKET',
+  BANK_TRANSFER = 'BANK_TRANSFER',
+  BANK_CARD = 'BANK_CARD',
+  CASH_PAYMENT = 'CASH_PAYMENT',
+}
+
+export enum CommissionStatus {
+  PENDING = 'PENDING',
+  AVAILABLE = 'AVAILABLE',
+  WITHDRAWN = 'WITHDRAWN',
+  REVERSED = 'REVERSED',
+}
+
+export enum LedgerEntryType {
+  COMMISSION_CREDIT = 'COMMISSION_CREDIT',
+  WITHDRAWAL_HOLD = 'WITHDRAWAL_HOLD',
+  WITHDRAWAL_RELEASE = 'WITHDRAWAL_RELEASE',
+  WITHDRAWAL_DEBIT = 'WITHDRAWAL_DEBIT',
+}
+
+export enum WithdrawalStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+  PROCESSING = 'PROCESSING',
+  COMPLETED = 'COMPLETED',
+}
+
+export enum AgentTransactionStatus {
+  COMPLETED = 'COMPLETED',
+  FAILED = 'FAILED',
+  REVERSED = 'REVERSED',
+}

@@ -16,11 +16,9 @@ import { RoleName } from '../../common/enums/role-name.enum.js';
 import { UserStatus } from '../../common/enums/user-status.enum.js';
 import { UserPermissionAssignmentItemDto } from '../../permissions/dto/assign-permissions.dto.js';
 
-export const STRONG_PASSWORD_REGEX =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d]).{8,128}$/;
-
-export const STRONG_PASSWORD_MESSAGE =
-  'Password must be 8-128 characters and include uppercase, lowercase, number, and special character';
+export const PASSWORD_MIN_LENGTH = 6;
+export const PASSWORD_POLICY_MESSAGE =
+  'Password must be between 6 and 128 characters';
 
 export class CreateUserDto {
   @ApiProperty({ example: 'Rahim Uddin' })
@@ -41,13 +39,12 @@ export class CreateUserDto {
   phone?: string;
 
   @ApiProperty({
-    example: 'StrongPass@123!',
-    description: STRONG_PASSWORD_MESSAGE,
+    example: '123456',
+    description: PASSWORD_POLICY_MESSAGE,
   })
   @IsString()
-  @MinLength(8)
+  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
   @MaxLength(128)
-  @Matches(STRONG_PASSWORD_REGEX, { message: STRONG_PASSWORD_MESSAGE })
   password: string;
 
   @ApiPropertyOptional({ example: 'https://cdn.example.com/avatar.png' })
@@ -55,6 +52,24 @@ export class CreateUserDto {
   @IsString()
   @MaxLength(500)
   profileImage?: string;
+
+  @ApiPropertyOptional({ example: '19951234567890' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  nidNumber?: string;
+
+  @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  businessName?: string;
+
+  @ApiPropertyOptional({ example: 'Dhaka, Bangladesh' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string;
 
   @ApiProperty({ enum: RoleName, example: RoleName.EMPLOYEE })
   @IsEnum(RoleName)

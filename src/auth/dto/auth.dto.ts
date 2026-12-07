@@ -1,16 +1,60 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
-import {
-  STRONG_PASSWORD_MESSAGE,
-  STRONG_PASSWORD_REGEX,
-} from '../../users/dto/create-user.dto.js';
+import { PASSWORD_POLICY_MESSAGE } from '../../users/dto/create-user.dto.js';
+
+export class RegisterDto {
+  @ApiProperty({ example: 'Arafat Rahman' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  fullName: string;
+
+  @ApiProperty({ example: 'arafat@skypayment.com' })
+  @IsEmail()
+  @MaxLength(255)
+  email: string;
+
+  @ApiPropertyOptional({ example: '01700000000' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  phone?: string;
+
+  @ApiPropertyOptional({ example: '19951234567890' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  nidNumber?: string;
+
+  @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  businessName?: string;
+
+  @ApiPropertyOptional({ example: 'Dhaka, Bangladesh' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string;
+
+  @ApiProperty({
+    example: '123456',
+    description: PASSWORD_POLICY_MESSAGE,
+  })
+  @IsString()
+  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
+  @MaxLength(128)
+  password: string;
+}
 
 export class LoginDto {
   @ApiProperty({ example: 'admin@skypayment.com' })
@@ -33,13 +77,12 @@ export class ChangePasswordDto {
   currentPassword: string;
 
   @ApiProperty({
-    example: 'NewStrongPass@123!',
-    description: STRONG_PASSWORD_MESSAGE,
+    example: '123456',
+    description: PASSWORD_POLICY_MESSAGE,
   })
   @IsString()
-  @MinLength(8)
+  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
   @MaxLength(128)
-  @Matches(STRONG_PASSWORD_REGEX, { message: STRONG_PASSWORD_MESSAGE })
   newPassword: string;
 }
 
@@ -57,12 +100,11 @@ export class ResetPasswordDto {
   token: string;
 
   @ApiProperty({
-    example: 'NewStrongPass@123!',
-    description: STRONG_PASSWORD_MESSAGE,
+    example: '123456',
+    description: PASSWORD_POLICY_MESSAGE,
   })
   @IsString()
-  @MinLength(8)
+  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
   @MaxLength(128)
-  @Matches(STRONG_PASSWORD_REGEX, { message: STRONG_PASSWORD_MESSAGE })
   newPassword: string;
 }

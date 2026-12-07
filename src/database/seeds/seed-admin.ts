@@ -1,10 +1,10 @@
 import 'dotenv/config';
+import * as argon2 from 'argon2';
 import dataSource from '../typeorm.config.js';
 import { RoleName } from '../../common/enums/role-name.enum.js';
 import { UserStatus } from '../../common/enums/user-status.enum.js';
 import { Role } from '../../roles/entities/role.entity.js';
 import { User } from '../../users/entities/user.entity.js';
-import { hashPassword } from '../../users/users.service.js';
 
 async function seedAdmin() {
   const email = (process.env.SEED_ADMIN_EMAIL ?? 'admin@skypayment.com')
@@ -13,9 +13,9 @@ async function seedAdmin() {
   const password = process.env.SEED_ADMIN_PASSWORD;
   const fullName = process.env.SEED_ADMIN_NAME ?? 'Super Admin';
 
-  if (!password || password.length < 8) {
+  if (!password || password.length < 6) {
     throw new Error(
-      'SEED_ADMIN_PASSWORD must be set in environment and be at least 8 characters long.',
+      'SEED_ADMIN_PASSWORD must be set in environment and be at least 6 characters long.',
     );
   }
 
@@ -39,7 +39,13 @@ async function seedAdmin() {
       return;
     }
 
-    const passwordHash = await hashPassword(password);
+    const passwordHash = await argon2.hash(password, {
+      type: argon2.argon2id as 0 | 1 | 2,
+      memoryCost: 65536,
+      timeCost: 3,
+      parallelism: 1,
+      raw: false as const,
+    });
     const admin = userRepo.create({
       fullName,
       email,

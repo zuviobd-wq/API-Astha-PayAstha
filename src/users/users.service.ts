@@ -58,6 +58,9 @@ export class UsersService {
       email: user.email,
       phone: user.phone,
       profileImage: user.profileImage,
+      nidNumber: user.nidNumber ?? null,
+      businessName: user.businessName ?? null,
+      address: user.address ?? null,
       role: user.role
         ? {
             id: user.role.id,
@@ -142,6 +145,16 @@ export class UsersService {
       }
     }
 
+    if (dto.nidNumber) {
+      const existingNid = await this.userRepo.findOne({
+        where: { nidNumber: dto.nidNumber.trim() },
+        withDeleted: true,
+      });
+      if (existingNid) {
+        throw new ConflictException('NID number is already registered');
+      }
+    }
+
     const targetRole = await this.roleRepo.findOne({
       where: { name: dto.role },
     });
@@ -191,6 +204,9 @@ export class UsersService {
         phone: dto.phone ?? null,
         password: passwordHash,
         profileImage: dto.profileImage ?? null,
+        nidNumber: dto.nidNumber?.trim() || null,
+        businessName: dto.businessName?.trim() || null,
+        address: dto.address?.trim() || null,
         roleId: targetRole.id,
         status: dto.status ?? UserStatus.ACTIVE,
         createdById: actor.id,
@@ -386,6 +402,25 @@ export class UsersService {
     }
     if (dto.profileImage !== undefined) {
       user.profileImage = dto.profileImage;
+    }
+    if (dto.nidNumber !== undefined) {
+      const normalizedNid = dto.nidNumber ? dto.nidNumber.trim() : null;
+      if (normalizedNid && normalizedNid !== user.nidNumber) {
+        const existingNid = await this.userRepo.findOne({
+          where: { nidNumber: normalizedNid },
+          withDeleted: true,
+        });
+        if (existingNid && existingNid.id !== user.id) {
+          throw new ConflictException('NID number is already in use');
+        }
+      }
+      user.nidNumber = normalizedNid;
+    }
+    if (dto.businessName !== undefined) {
+      user.businessName = dto.businessName ? dto.businessName.trim() : null;
+    }
+    if (dto.address !== undefined) {
+      user.address = dto.address ? dto.address.trim() : null;
     }
 
     if (dto.role !== undefined && dto.role !== user.role.name) {

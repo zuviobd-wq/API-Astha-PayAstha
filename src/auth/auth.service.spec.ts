@@ -22,6 +22,9 @@ describe('AuthService', () => {
     findOne: vi.fn(),
     update: vi.fn(),
   };
+  const mockRoleRepo = { findOne: vi.fn() };
+  const mockPermissionRepo = { findOne: vi.fn() };
+  const mockUserPermissionRepo = { save: vi.fn(), create: vi.fn() };
   const mockResetTokenRepo = {
     save: vi.fn(),
     findOne: vi.fn(),
@@ -63,6 +66,9 @@ describe('AuthService', () => {
     vi.clearAllMocks();
     service = new AuthService(
       mockUserRepo as any,
+      mockRoleRepo as any,
+      mockPermissionRepo as any,
+      mockUserPermissionRepo as any,
       mockResetTokenRepo as any,
       mockJwtService,
       mockConfigService,

@@ -27,6 +27,24 @@ export class UpdateUserDto {
   @MaxLength(500)
   profileImage?: string | null;
 
+  @ApiPropertyOptional({ example: '19951234567890', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  nidNumber?: string | null;
+
+  @ApiPropertyOptional({ example: 'Sky Agent Enterprise', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  businessName?: string | null;
+
+  @ApiPropertyOptional({ example: 'Dhaka, Bangladesh', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string | null;
+
   @ApiPropertyOptional({ enum: RoleName })
   @IsOptional()
   @IsEnum(RoleName)

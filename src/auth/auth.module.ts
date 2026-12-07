@@ -4,6 +4,9 @@ import { PassportModule } from '@nestjs/passport';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { PermissionsModule } from '../permissions/permissions.module.js';
+import { Permission } from '../permissions/entities/permission.entity.js';
+import { UserPermission } from '../permissions/entities/user-permission.entity.js';
+import { Role } from '../roles/entities/role.entity.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { AuthController } from './auth.controller.js';
@@ -15,7 +18,13 @@ import { LocalStrategy } from './strategies/local.strategy.js';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, PasswordResetToken]),
+    TypeOrmModule.forFeature([
+      User,
+      Role,
+      Permission,
+      UserPermission,
+      PasswordResetToken,
+    ]),
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.register({}),
     PermissionsModule,

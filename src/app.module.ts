@@ -2,20 +2,27 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { createObserveModule } from '@nestjs/observe';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CommissionsModule } from './commissions/commissions.module.js';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CsrfGuard } from './common/guards/csrf.guard.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
+import { InvestmentPlansModule } from './investment-plans/investment-plans.module.js';
+import { InvestmentsModule } from './investments/investments.module.js';
+import { PaymentMethodsModule } from './payment-methods/payment-methods.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
 import { RedisCacheModule } from './redis/redis-cache.module.js';
 import { SessionsModule } from './sessions/sessions.module.js';
+import { TransactionsModule } from './transactions/transactions.module.js';
 import { UsersModule } from './users/users.module.js';
+import { WithdrawalsModule } from './withdrawals/withdrawals.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,6 +32,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       isGlobal: true,
       envFilePath: ['.env.local', '.env'],
     }),
+    ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([
       {
         ttl: 60000,
@@ -53,6 +61,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     SessionsModule,
     AuditLogsModule,
     DashboardModule,
+    PaymentMethodsModule,
+    InvestmentPlansModule,
+    InvestmentsModule,
+    CommissionsModule,
+    WithdrawalsModule,
+    TransactionsModule,
     // Distributed tracing, auto-correlated logs, request/job metrics, error
     // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com,
     // then run `npx @nestjs/observe link` to write your key pair into .env.

@@ -31,6 +31,7 @@ import {
   ChangePasswordDto,
   ForgotPasswordDto,
   LoginDto,
+  RegisterDto,
   ResetPasswordDto,
 } from './dto/auth.dto.js';
 import { JwtRefreshGuard } from './guards/jwt-refresh.guard.js';
@@ -51,6 +52,26 @@ export class AuthController {
       success: true,
       message: 'CSRF token issued',
       data: { csrfToken },
+    };
+  }
+
+  @Public()
+  @Post('register')
+  @ApiOperation({ summary: 'Register a new user account and set HTTP-only cookies' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  async register(
+    @Body() dto: RegisterDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const data = await this.authService.register(dto, res, {
+      ipAddress: extractClientIp(req),
+      userAgent: extractUserAgent(req),
+    });
+    return {
+      success: true,
+      message: 'Registration successful. Your agent account is pending admin approval.',
+      data,
     };
   }
 

@@ -27,6 +27,7 @@ async function bootstrap() {
 
   app.use(
     helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
@@ -40,16 +41,32 @@ async function bootstrap() {
   app.use(cookieParser());
 
   const corsOrigins = configService
-    .get<string>('CORS_ORIGINS', 'http://localhost:3001')
+    .get<string>(
+      'CORS_ORIGINS',
+      'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001',
+    )
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
 
   app.enableCors({
-    origin: corsOrigins,
+    origin: (origin, callback) => {
+      if (!origin || corsOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin ${origin} not allowed by CORS`), false);
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-CSRF-Token',
+      'x-csrf-token',
+      'Accept',
+    ],
+    optionsSuccessStatus: 204,
   });
 
   app.useGlobalPipes(
@@ -104,6 +121,6 @@ async function bootstrap() {
     },
   });
 
-  await app.listen(configService.get<number>('PORT', 3000));
+  await app.listen(configService.get<number>('PORT', 5000));
 }
 await bootstrap();

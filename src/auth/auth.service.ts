@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   UnauthorizedException,
@@ -12,6 +13,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { CookieOptions, Response } from 'express';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { RoleName } from '../common/enums/role-name.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
 import type {
   AuthenticatedUser,
@@ -28,8 +30,12 @@ import {
   type RequestMeta,
 } from '../permissions/permissions.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
+import { Role } from '../roles/entities/role.entity.js';
+import { Permission } from '../permissions/entities/permission.entity.js';
+import { UserPermission } from '../permissions/entities/user-permission.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import { hashPassword } from '../users/users.service.js';
+import type { RegisterDto } from './dto/auth.dto.js';
 import { PasswordResetToken } from './entities/password-reset-token.entity.js';
 import type { ValidatedRefreshRequest } from './strategies/jwt-refresh.strategy.js';
 
@@ -58,6 +64,12 @@ export class AuthService {
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    @InjectRepository(Role)
+    private readonly roleRepo: Repository<Role>,
+    @InjectRepository(Permission)
+    private readonly permissionRepo: Repository<Permission>,
+    @InjectRepository(UserPermission)
+    private readonly userPermissionRepo: Repository<UserPermission>,
     @InjectRepository(PasswordResetToken)
     private readonly resetTokenRepo: Repository<PasswordResetToken>,
     private readonly jwtService: JwtService,
@@ -274,6 +286,84 @@ export class AuthService {
     ]);
 
     return { accessToken, refreshToken };
+  }
+
+  async register(dto: RegisterDto, _res: Response, meta: RequestMeta) {
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const existingEmail = await this.userRepo.findOne({
+      where: { email: normalizedEmail },
+      withDeleted: true,
+    });
+    if (existingEmail) {
+      throw new ConflictException('Email is already registered');
+    }
+
+    if (dto.phone) {
+      const existingPhone = await this.userRepo.findOne({
+        where: { phone: dto.phone },
+        withDeleted: true,
+      });
+      if (existingPhone) {
+        throw new ConflictException('Phone number is already registered');
+      }
+    }
+
+    if (dto.nidNumber) {
+      const existingNid = await this.userRepo.findOne({
+        where: { nidNumber: dto.nidNumber.trim() },
+        withDeleted: true,
+      });
+      if (existingNid) {
+        throw new ConflictException('NID number is already registered');
+      }
+    }
+
+    const agentRole = await this.roleRepo.findOne({
+      where: { name: RoleName.AGENT },
+    });
+    if (!agentRole) {
+      throw new BadRequestException('Default AGENT role is not configured');
+    }
+
+    const passwordHash = await hashPassword(dto.password);
+    const createdUser = await this.userRepo.save(
+      this.userRepo.create({
+        fullName: dto.fullName.trim(),
+        email: normalizedEmail,
+        phone: dto.phone?.trim() || null,
+        nidNumber: dto.nidNumber?.trim() || null,
+        businessName: dto.businessName?.trim() || null,
+        address: dto.address?.trim() || null,
+        password: passwordHash,
+        roleId: agentRole.id,
+        status: UserStatus.INACTIVE,
+        createdIp: meta.ipAddress,
+        createdUserAgent: meta.userAgent,
+        updatedIp: meta.ipAddress,
+        updatedUserAgent: meta.userAgent,
+      }),
+    );
+
+    await this.auditLogsService.record({
+      actorUserId: createdUser.id,
+      targetUserId: createdUser.id,
+      action: 'AGENT_REGISTERED_PENDING_APPROVAL',
+      module: 'auth',
+      description: `Agent ${createdUser.email} registered (pending admin approval)`,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      requiresApproval: true,
+      user: {
+        id: createdUser.id,
+        fullName: createdUser.fullName,
+        email: createdUser.email,
+        role: { id: agentRole.id, name: agentRole.name },
+        status: createdUser.status,
+      },
+    };
   }
 
   async login(user: User, res: Response, meta: RequestMeta) {

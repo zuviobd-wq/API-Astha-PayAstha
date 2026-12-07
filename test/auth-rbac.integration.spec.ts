@@ -18,7 +18,10 @@ import { RoleName } from '../src/common/enums/role-name.enum.js';
 import { UserStatus } from '../src/common/enums/user-status.enum.js';
 import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard.js';
 import { DashboardController } from '../src/dashboard/dashboard.controller.js';
+import { Permission } from '../src/permissions/entities/permission.entity.js';
+import { UserPermission } from '../src/permissions/entities/user-permission.entity.js';
 import { PermissionsService } from '../src/permissions/permissions.service.js';
+import { Role } from '../src/roles/entities/role.entity.js';
 import { SessionsService } from '../src/sessions/sessions.service.js';
 import { User } from '../src/users/entities/user.entity.js';
 
@@ -88,6 +91,18 @@ describe('Auth & RBAC HTTP Integration', () => {
             ),
             update: vi.fn(),
           },
+        },
+        {
+          provide: getRepositoryToken(Role),
+          useValue: { findOne: vi.fn() },
+        },
+        {
+          provide: getRepositoryToken(Permission),
+          useValue: { findOne: vi.fn() },
+        },
+        {
+          provide: getRepositoryToken(UserPermission),
+          useValue: { save: vi.fn(), create: vi.fn() },
         },
         {
           provide: getRepositoryToken(PasswordResetToken),

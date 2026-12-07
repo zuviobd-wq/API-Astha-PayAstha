@@ -1,0 +1,299 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Decimal } from 'decimal.js';
+import { DataSource, Repository } from 'typeorm';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import {
+  LedgerEntryType,
+  WithdrawalStatus,
+} from '../common/enums/investment.enum.js';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
+import { formatMoney, toDecimal } from '../common/utils/decimal.util.js';
+import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
+import type { RequestMeta } from '../permissions/permissions.service.js';
+import type { CreateWithdrawalDto } from './dto/withdrawal.dto.js';
+import { Withdrawal } from './entities/withdrawal.entity.js';
+
+export function isWithdrawalDaySunday(date: Date = new Date()): boolean {
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    timeZone: 'Asia/Dhaka',
+  }).format(date);
+  return weekday === 'Sun';
+}
+
+@Injectable()
+export class WithdrawalsService {
+  constructor(
+    @InjectRepository(Withdrawal)
+    private readonly withdrawalRepo: Repository<Withdrawal>,
+    private readonly dataSource: DataSource,
+    private readonly auditLogsService: AuditLogsService,
+  ) {}
+
+  async create(
+    actor: AuthenticatedUser,
+    dto: CreateWithdrawalDto,
+    meta: RequestMeta,
+    now: Date = new Date(),
+  ) {
+    if (!isWithdrawalDaySunday(now)) {
+      throw new BadRequestException(
+        'Commission withdrawals are only allowed on Sundays',
+      );
+    }
+
+    if (dto.idempotencyKey) {
+      const existing = await this.withdrawalRepo.findOne({
+        where: { idempotencyKey: dto.idempotencyKey },
+      });
+      if (existing) {
+        return existing;
+      }
+    }
+
+    const requestAmount = toDecimal(dto.amount);
+
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const ledgerRepo = manager.getRepository(CommissionLedger);
+      const wdRepo = manager.getRepository(Withdrawal);
+
+      const latestLedger = await ledgerRepo
+        .createQueryBuilder('cl')
+        .setLock('pessimistic_write')
+        .where('cl.agentId = :agentId', { agentId: actor.id })
+        .orderBy('cl.id', 'DESC')
+        .getOne();
+
+      const availableBalance = latestLedger
+        ? toDecimal(latestLedger.balanceAfter)
+        : new Decimal(0);
+
+      if (requestAmount.gt(availableBalance)) {
+        throw new BadRequestException(
+          `Insufficient available commission balance (${formatMoney(availableBalance)})`,
+        );
+      }
+
+      const withdrawal = await wdRepo.save(
+        wdRepo.create({
+          agentId: actor.id,
+          amount: formatMoney(requestAmount),
+          paymentMethod: dto.paymentMethod.trim(),
+          accountDetails: dto.accountDetails.trim(),
+          idempotencyKey: dto.idempotencyKey ?? null,
+          requestDate: now,
+          status: WithdrawalStatus.PENDING,
+        }),
+      );
+
+      const nextBalance = availableBalance.minus(requestAmount);
+
+      await ledgerRepo.save(
+        ledgerRepo.create({
+          agentId: actor.id,
+          entryType: LedgerEntryType.WITHDRAWAL_HOLD,
+          amount: formatMoney(requestAmount.negated()),
+          balanceAfter: formatMoney(nextBalance),
+          referenceType: 'WITHDRAWAL',
+          referenceId: withdrawal.id,
+          description: `Reserved ${formatMoney(requestAmount)} for withdrawal request #${withdrawal.id}`,
+        }),
+      );
+
+      return withdrawal;
+    });
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: actor.id,
+      action: 'WITHDRAWAL_REQUESTED',
+      module: 'withdrawals',
+      description: `Submitted withdrawal request #${saved.id} for ${saved.amount}`,
+      newValues: {
+        id: saved.id,
+        amount: saved.amount,
+        paymentMethod: saved.paymentMethod,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return saved;
+  }
+
+  async findMyWithdrawals(
+    agentId: number,
+    options?: { page?: number; limit?: number; status?: WithdrawalStatus },
+  ) {
+    const page = Math.max(1, options?.page ?? 1);
+    const limit = Math.min(100, Math.max(1, options?.limit ?? 20));
+
+    const qb = this.withdrawalRepo
+      .createQueryBuilder('wd')
+      .where('wd.agentId = :agentId', { agentId })
+      .orderBy('wd.createdAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    if (options?.status) {
+      qb.andWhere('wd.status = :status', { status: options.status });
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+    return {
+      items,
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async findAllAdmin(options?: {
+    page?: number;
+    limit?: number;
+    status?: WithdrawalStatus;
+  }) {
+    const page = Math.max(1, options?.page ?? 1);
+    const limit = Math.min(100, Math.max(1, options?.limit ?? 20));
+
+    const qb = this.withdrawalRepo
+      .createQueryBuilder('wd')
+      .leftJoin('wd.agent', 'agent')
+      .addSelect(['agent.id', 'agent.fullName', 'agent.email'])
+      .orderBy('wd.createdAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    if (options?.status) {
+      qb.andWhere('wd.status = :status', { status: options.status });
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+    return {
+      items,
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async approve(
+    actor: AuthenticatedUser,
+    withdrawalId: number,
+    remarks: string | undefined,
+    meta: RequestMeta,
+  ) {
+    const approved = await this.dataSource.transaction(async (manager) => {
+      const wdRepo = manager.getRepository(Withdrawal);
+      const wd = await wdRepo
+        .createQueryBuilder('wd')
+        .setLock('pessimistic_write')
+        .where('wd.id = :id', { id: withdrawalId })
+        .getOne();
+
+      if (!wd) {
+        throw new NotFoundException('Withdrawal request not found');
+      }
+      if (wd.status !== WithdrawalStatus.PENDING) {
+        throw new BadRequestException(
+          `Cannot approve withdrawal in ${wd.status} status`,
+        );
+      }
+
+      wd.status = WithdrawalStatus.COMPLETED;
+      wd.adminId = actor.id;
+      wd.processedDate = new Date();
+      wd.adminRemarks = remarks?.trim() ?? null;
+
+      return wdRepo.save(wd);
+    });
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: approved.agentId,
+      action: 'WITHDRAWAL_APPROVED',
+      module: 'withdrawals',
+      description: `Approved withdrawal #${approved.id} for ${approved.amount}`,
+      newValues: { id: approved.id, status: approved.status },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return approved;
+  }
+
+  async reject(
+    actor: AuthenticatedUser,
+    withdrawalId: number,
+    remarks: string | undefined,
+    meta: RequestMeta,
+  ) {
+    const rejected = await this.dataSource.transaction(async (manager) => {
+      const wdRepo = manager.getRepository(Withdrawal);
+      const ledgerRepo = manager.getRepository(CommissionLedger);
+
+      const wd = await wdRepo
+        .createQueryBuilder('wd')
+        .setLock('pessimistic_write')
+        .where('wd.id = :id', { id: withdrawalId })
+        .getOne();
+
+      if (!wd) {
+        throw new NotFoundException('Withdrawal request not found');
+      }
+      if (wd.status !== WithdrawalStatus.PENDING) {
+        throw new BadRequestException(
+          `Cannot reject withdrawal in ${wd.status} status`,
+        );
+      }
+
+      wd.status = WithdrawalStatus.REJECTED;
+      wd.adminId = actor.id;
+      wd.processedDate = new Date();
+      wd.adminRemarks = remarks?.trim() ?? 'Rejected by admin';
+      const savedWd = await wdRepo.save(wd);
+
+      // Release reserved hold back to agent's available balance
+      const latestLedger = await ledgerRepo
+        .createQueryBuilder('cl')
+        .setLock('pessimistic_write')
+        .where('cl.agentId = :agentId', { agentId: wd.agentId })
+        .orderBy('cl.id', 'DESC')
+        .getOne();
+
+      const currentBalance = latestLedger
+        ? toDecimal(latestLedger.balanceAfter)
+        : new Decimal(0);
+      const releaseAmount = toDecimal(wd.amount);
+      const nextBalance = currentBalance.plus(releaseAmount);
+
+      await ledgerRepo.save(
+        ledgerRepo.create({
+          agentId: wd.agentId,
+          entryType: LedgerEntryType.WITHDRAWAL_RELEASE,
+          amount: formatMoney(releaseAmount),
+          balanceAfter: formatMoney(nextBalance),
+          referenceType: 'WITHDRAWAL',
+          referenceId: wd.id,
+          description: `Released ${formatMoney(releaseAmount)} from rejected withdrawal #${wd.id}`,
+        }),
+      );
+
+      return savedWd;
+    });
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: rejected.agentId,
+      action: 'WITHDRAWAL_REJECTED',
+      module: 'withdrawals',
+      description: `Rejected withdrawal #${rejected.id}: ${rejected.adminRemarks}`,
+      newValues: { id: rejected.id, status: rejected.status },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return rejected;
+  }
+}
