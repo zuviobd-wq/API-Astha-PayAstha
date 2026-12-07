@@ -16,6 +16,7 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { InvestmentPlansModule } from './investment-plans/investment-plans.module.js';
 import { InvestmentsModule } from './investments/investments.module.js';
+import { MfsCommissionsModule } from './mfs-commissions/mfs-commissions.module.js';
 import { PaymentMethodsModule } from './payment-methods/payment-methods.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
 import { RedisCacheModule } from './redis/redis-cache.module.js';
@@ -63,6 +64,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DashboardModule,
     PaymentMethodsModule,
     InvestmentPlansModule,
+    MfsCommissionsModule,
     InvestmentsModule,
     CommissionsModule,
     WithdrawalsModule,

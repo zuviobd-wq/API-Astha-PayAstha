@@ -5,6 +5,7 @@ import { Decimal } from 'decimal.js';
 import { DataSource, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import {
+  CommissionModelType,
   CommissionStatus,
   InvestmentStatus,
   LedgerEntryType,
@@ -107,6 +108,9 @@ export class CommissionsService {
           .createQueryBuilder('cl')
           .setLock('pessimistic_write')
           .where('cl.agentId = :agentId', { agentId: inv.agentId })
+          .andWhere('cl.commissionModel = :model', {
+            model: CommissionModelType.FIXED,
+          })
           .orderBy('cl.id', 'DESC')
           .getOne();
 
@@ -118,6 +122,7 @@ export class CommissionsService {
         await ledgerRepository.save(
           ledgerRepository.create({
             agentId: inv.agentId,
+            commissionModel: CommissionModelType.FIXED,
             entryType: LedgerEntryType.COMMISSION_CREDIT,
             amount: formatMoney(commissionAmount),
             balanceAfter: formatMoney(nextBalance),
@@ -159,11 +164,13 @@ export class CommissionsService {
         .addOrderBy('cs.id', 'DESC')
         .getOne(),
       this.ledgerRepo.findOne({
-        where: { agentId },
+        where: { agentId, commissionModel: CommissionModelType.FIXED },
         order: { id: 'DESC' },
       }),
       this.commissionRepo.find({ where: { agentId } }),
-      this.withdrawalRepo.find({ where: { agentId } }),
+      this.withdrawalRepo.find({
+        where: { agentId, commissionModel: CommissionModelType.FIXED },
+      }),
     ]);
 
     const totalInvestment = approvedInvestments.reduce(

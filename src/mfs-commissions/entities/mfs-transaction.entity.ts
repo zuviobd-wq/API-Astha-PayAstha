@@ -1,0 +1,125 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
+import {
+  MfsChannelCode,
+  MfsTransactionStatus,
+  MfsTransactionType,
+  MfsVerificationStatus,
+} from '../../common/enums/investment.enum.js';
+import { User } from '../../users/entities/user.entity.js';
+import { PaymentChannel } from './payment-channel.entity.js';
+
+@Entity('mfs_transactions')
+@Index('IDX_MFS_TX_AGENT_DATE_TYPE', ['agentId', 'transactionDate', 'transactionType'])
+@Index('IDX_MFS_TX_STATUS_VERIFICATION', ['status', 'verificationStatus'])
+export class MfsTransaction {
+  @PrimaryGeneratedColumn('increment')
+  id: number;
+
+  @Column({ name: 'transaction_code', type: 'varchar', length: 60, unique: true })
+  transactionCode: string;
+
+  @Column({ name: 'agent_id', type: 'integer' })
+  agentId: number;
+
+  @ManyToOne(() => User, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'agent_id' })
+  agent: User;
+
+  @Column({ name: 'payment_channel_id', type: 'integer' })
+  paymentChannelId: number;
+
+  @ManyToOne(() => PaymentChannel, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'payment_channel_id' })
+  paymentChannel: PaymentChannel;
+
+  @Column({ name: 'channel_code', type: 'varchar', length: 30 })
+  channelCode: MfsChannelCode;
+
+  @Column({ name: 'transaction_type', type: 'varchar', length: 20 })
+  transactionType: MfsTransactionType;
+
+  @Column({ type: 'numeric', precision: 14, scale: 2 })
+  amount: string;
+
+  @Column({ name: 'external_reference_id', type: 'varchar', length: 150, unique: true })
+  externalReferenceId: string;
+
+  @Column({ name: 'customer_reference', type: 'varchar', length: 150, nullable: true })
+  customerReference: string | null;
+
+  @Column({ name: 'transaction_date', type: 'timestamptz' })
+  transactionDate: Date;
+
+  @Column({
+    name: 'verification_status',
+    type: 'varchar',
+    length: 30,
+    default: MfsVerificationStatus.UNVERIFIED,
+  })
+  verificationStatus: MfsVerificationStatus;
+
+  @Column({
+    type: 'varchar',
+    length: 30,
+    default: MfsTransactionStatus.PENDING,
+  })
+  status: MfsTransactionStatus;
+
+  @Column({
+    name: 'commission_rate',
+    type: 'numeric',
+    precision: 5,
+    scale: 2,
+    default: '0.00',
+  })
+  commissionRate: string;
+
+  @Column({
+    name: 'commission_amount',
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    default: '0.00',
+  })
+  commissionAmount: string;
+
+  @Column({ name: 'commission_generated', type: 'boolean', default: false })
+  commissionGenerated: boolean;
+
+  @Column({ name: 'verified_by', type: 'integer', nullable: true })
+  verifiedById: number | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'verified_by' })
+  verifiedBy: User | null;
+
+  @Column({ name: 'verified_at', type: 'timestamptz', nullable: true })
+  verifiedAt: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  notes: string | null;
+
+  @Column({
+    name: 'idempotency_key',
+    type: 'varchar',
+    length: 150,
+    nullable: true,
+    unique: true,
+  })
+  idempotencyKey: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt: Date;
+}

@@ -8,7 +8,10 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { WithdrawalStatus } from '../../common/enums/investment.enum.js';
+import {
+  CommissionModelType,
+  WithdrawalStatus,
+} from '../../common/enums/investment.enum.js';
 import { User } from '../../users/entities/user.entity.js';
 
 @Entity('withdrawals')
@@ -26,6 +29,14 @@ export class Withdrawal {
 
   @Column({ type: 'numeric', precision: 14, scale: 2 })
   amount: string;
+
+  @Column({
+    name: 'commission_model',
+    type: 'varchar',
+    length: 20,
+    default: CommissionModelType.FIXED,
+  })
+  commissionModel: CommissionModelType;
 
   @Column({ name: 'payment_method', type: 'varchar', length: 50 })
   paymentMethod: string;

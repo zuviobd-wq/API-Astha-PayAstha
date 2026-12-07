@@ -1,0 +1,316 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { RequirePermissions } from '../common/decorators/permissions.decorator.js';
+import {
+  MfsChannelCode,
+  MfsTransactionStatus,
+  MfsTransactionType,
+} from '../common/enums/investment.enum.js';
+import { PermissionsGuard } from '../common/guards/permissions.guard.js';
+import { RolesGuard } from '../common/guards/roles.guard.js';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
+import {
+  extractClientIp,
+  extractUserAgent,
+} from '../common/utils/request-metadata.util.js';
+import {
+  CreateMfsTransactionDto,
+  UpdateMfsTransactionStatusDto,
+  UpdatePaymentChannelDto,
+  UpsertMfsCommissionSettingDto,
+  VerifyMfsTransactionDto,
+} from './dto/mfs-commission.dto.js';
+import { MfsCommissionsService } from './mfs-commissions.service.js';
+
+@ApiTags('MFS Transaction Commissions')
+@ApiBearerAuth()
+@UseGuards(RolesGuard, PermissionsGuard)
+@Controller('api/v1')
+export class MfsCommissionsController {
+  constructor(private readonly mfsService: MfsCommissionsService) {}
+
+  // ==================== AGENT ENDPOINTS ====================
+
+  @Get('mfs/channels')
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List active authorized MFS merchant channels' })
+  async listActiveChannels() {
+    const data = await this.mfsService.listPaymentChannels(true);
+    return { success: true, message: 'Active MFS channels loaded', data };
+  }
+
+  @Get('mfs/summary')
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({
+    summary: 'Get agent MFS transaction commission summary & daily limit',
+  })
+  async getMySummary(@CurrentUser() user: AuthenticatedUser) {
+    const data = await this.mfsService.getAgentDashboardSummary(user.id);
+    return { success: true, message: 'MFS commission summary loaded', data };
+  }
+
+  @Get('mfs/daily-limit')
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'Get agent MFS daily transaction limit status' })
+  async getMyDailyLimit(@CurrentUser() user: AuthenticatedUser) {
+    const data = await this.mfsService.getAgentDailyLimitStatus(user.id);
+    return { success: true, message: 'MFS daily limit loaded', data };
+  }
+
+  @Post('mfs/transactions')
+  @RequirePermissions('mfs_transactions.create')
+  @ApiOperation({
+    summary: 'Submit a new MFS Cash-In or Cash-Out transaction',
+  })
+  async createTransaction(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateMfsTransactionDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.createAgentTransaction(
+      user,
+      dto,
+      { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) },
+    );
+    return {
+      success: true,
+      message: 'MFS transaction submitted for verification',
+      data,
+    };
+  }
+
+  @Get('mfs/transactions')
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List authenticated agent MFS transactions' })
+  async listMyTransactions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('channelCode') channelCode?: MfsChannelCode,
+    @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('status') status?: MfsTransactionStatus,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.listTransactions({
+      agentId: user.id,
+      channelCode,
+      transactionType,
+      status,
+      dateFrom,
+      dateTo,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'MFS transactions loaded', data };
+  }
+
+  @Get('mfs/commissions')
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List authenticated agent MFS transaction commissions' })
+  async listMyCommissions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('channelCode') channelCode?: MfsChannelCode,
+    @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.listTransactionCommissions({
+      agentId: user.id,
+      channelCode,
+      transactionType,
+      dateFrom,
+      dateTo,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'MFS commissions loaded', data };
+  }
+
+  // ==================== ADMIN ENDPOINTS ====================
+
+  @Get('admin/mfs/channels')
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: list all MFS payment channels' })
+  async listAdminChannels() {
+    const data = await this.mfsService.listPaymentChannels(false);
+    return { success: true, message: 'MFS channels loaded', data };
+  }
+
+  @Patch('admin/mfs/channels/:id')
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: update MFS payment channel' })
+  async updateAdminChannel(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdatePaymentChannelDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.updatePaymentChannel(
+      user,
+      id,
+      dto,
+      { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) },
+    );
+    return { success: true, message: 'MFS channel updated', data };
+  }
+
+  @Get('admin/mfs/settings')
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: list global & per-agent MFS settings' })
+  async listAdminSettings() {
+    const data = await this.mfsService.listSettings();
+    return { success: true, message: 'MFS commission settings loaded', data };
+  }
+
+  @Put('admin/mfs/settings')
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({
+    summary: 'Admin: upsert global default or agent-specific MFS rates & limits',
+  })
+  async upsertAdminSetting(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpsertMfsCommissionSettingDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.upsertSetting(
+      user,
+      dto,
+      { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) },
+    );
+    return { success: true, message: 'MFS commission setting saved', data };
+  }
+
+  @Get('admin/mfs/transactions')
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: list all agents MFS transactions with filters' })
+  async listAdminTransactions(
+    @Query('agentId') agentId?: string,
+    @Query('channelCode') channelCode?: MfsChannelCode,
+    @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('status') status?: MfsTransactionStatus,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.listTransactions({
+      agentId: agentId ? Number(agentId) : undefined,
+      channelCode,
+      transactionType,
+      status,
+      dateFrom,
+      dateTo,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'All MFS transactions loaded', data };
+  }
+
+  @Post('admin/mfs/transactions/:id/verify')
+  @RequirePermissions('mfs_transactions.verify')
+  @ApiOperation({
+    summary:
+      'Admin: verify MFS transaction, mark COMPLETED, and generate backend commission',
+  })
+  async verifyTransaction(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: VerifyMfsTransactionDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.verifyAndCompleteTransaction(
+      user,
+      id,
+      dto,
+      { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) },
+    );
+    return {
+      success: true,
+      message: 'Transaction verified and commission credited',
+      data,
+    };
+  }
+
+  @Patch('admin/mfs/transactions/:id/status')
+  @RequirePermissions('mfs_transactions.verify')
+  @ApiOperation({
+    summary:
+      'Admin: update MFS transaction status (PROCESSING, FAILED, REJECTED, REVERSED, REFUNDED)',
+  })
+  async updateTransactionStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateMfsTransactionStatusDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.updateTransactionStatus(
+      user,
+      id,
+      dto,
+      { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) },
+    );
+    return { success: true, message: 'Transaction status updated', data };
+  }
+
+  @Get('admin/mfs/commissions')
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: list all MFS transaction commissions' })
+  async listAdminCommissions(
+    @Query('agentId') agentId?: string,
+    @Query('channelCode') channelCode?: MfsChannelCode,
+    @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('commissionRate') commissionRate?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.listTransactionCommissions({
+      agentId: agentId ? Number(agentId) : undefined,
+      channelCode,
+      transactionType,
+      commissionRate: commissionRate ? Number(commissionRate) : undefined,
+      dateFrom,
+      dateTo,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'MFS commission history loaded', data };
+  }
+
+  @Get('admin/mfs/reports')
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({
+    summary:
+      'Admin: daily, weekly, monthly transaction reports & agent performance breakdown',
+  })
+  async getAdminReports(
+    @Query('period') period?: 'daily' | 'weekly' | 'monthly',
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    const data = await this.mfsService.getAdminReports({
+      period,
+      dateFrom,
+      dateTo,
+    });
+    return { success: true, message: 'MFS reports generated', data };
+  }
+}

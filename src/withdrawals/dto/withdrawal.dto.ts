@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsEnum,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -8,6 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { CommissionModelType } from '../../common/enums/investment.enum.js';
 
 export class CreateWithdrawalDto {
   @ApiProperty({ example: 1500 })
@@ -26,6 +28,14 @@ export class CreateWithdrawalDto {
   @IsString()
   @IsNotEmpty()
   accountDetails: string;
+
+  @ApiPropertyOptional({
+    enum: CommissionModelType,
+    default: CommissionModelType.FIXED,
+  })
+  @IsOptional()
+  @IsEnum(CommissionModelType)
+  commissionModel?: CommissionModelType;
 
   @ApiPropertyOptional({ example: 'wd-2026-12-07-001' })
   @IsOptional()

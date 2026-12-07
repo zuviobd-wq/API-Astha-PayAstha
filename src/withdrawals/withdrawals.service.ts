@@ -8,6 +8,7 @@ import { Decimal } from 'decimal.js';
 import { DataSource, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import {
+  CommissionModelType,
   LedgerEntryType,
   WithdrawalStatus,
 } from '../common/enums/investment.enum.js';
@@ -57,6 +58,7 @@ export class WithdrawalsService {
     }
 
     const requestAmount = toDecimal(dto.amount);
+    const commissionModel = dto.commissionModel ?? CommissionModelType.FIXED;
 
     const saved = await this.dataSource.transaction(async (manager) => {
       const ledgerRepo = manager.getRepository(CommissionLedger);
@@ -66,6 +68,7 @@ export class WithdrawalsService {
         .createQueryBuilder('cl')
         .setLock('pessimistic_write')
         .where('cl.agentId = :agentId', { agentId: actor.id })
+        .andWhere('cl.commissionModel = :model', { model: commissionModel })
         .orderBy('cl.id', 'DESC')
         .getOne();
 
@@ -75,13 +78,14 @@ export class WithdrawalsService {
 
       if (requestAmount.gt(availableBalance)) {
         throw new BadRequestException(
-          `Insufficient available commission balance (${formatMoney(availableBalance)})`,
+          `Insufficient available ${commissionModel} commission balance (${formatMoney(availableBalance)})`,
         );
       }
 
       const withdrawal = await wdRepo.save(
         wdRepo.create({
           agentId: actor.id,
+          commissionModel,
           amount: formatMoney(requestAmount),
           paymentMethod: dto.paymentMethod.trim(),
           accountDetails: dto.accountDetails.trim(),
@@ -96,12 +100,13 @@ export class WithdrawalsService {
       await ledgerRepo.save(
         ledgerRepo.create({
           agentId: actor.id,
+          commissionModel,
           entryType: LedgerEntryType.WITHDRAWAL_HOLD,
           amount: formatMoney(requestAmount.negated()),
           balanceAfter: formatMoney(nextBalance),
           referenceType: 'WITHDRAWAL',
           referenceId: withdrawal.id,
-          description: `Reserved ${formatMoney(requestAmount)} for withdrawal request #${withdrawal.id}`,
+          description: `Reserved ${formatMoney(requestAmount)} (${commissionModel}) for withdrawal request #${withdrawal.id}`,
         }),
       );
 
@@ -259,6 +264,7 @@ export class WithdrawalsService {
         .createQueryBuilder('cl')
         .setLock('pessimistic_write')
         .where('cl.agentId = :agentId', { agentId: wd.agentId })
+        .andWhere('cl.commissionModel = :model', { model: wd.commissionModel })
         .orderBy('cl.id', 'DESC')
         .getOne();
 
@@ -271,12 +277,13 @@ export class WithdrawalsService {
       await ledgerRepo.save(
         ledgerRepo.create({
           agentId: wd.agentId,
+          commissionModel: wd.commissionModel,
           entryType: LedgerEntryType.WITHDRAWAL_RELEASE,
           amount: formatMoney(releaseAmount),
           balanceAfter: formatMoney(nextBalance),
           referenceType: 'WITHDRAWAL',
           referenceId: wd.id,
-          description: `Released ${formatMoney(releaseAmount)} from rejected withdrawal #${wd.id}`,
+          description: `Released ${formatMoney(releaseAmount)} (${wd.commissionModel}) from rejected withdrawal #${wd.id}`,
         }),
       );
 

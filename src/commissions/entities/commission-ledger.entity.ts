@@ -7,7 +7,10 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { LedgerEntryType } from '../../common/enums/investment.enum.js';
+import {
+  CommissionModelType,
+  LedgerEntryType,
+} from '../../common/enums/investment.enum.js';
 import { User } from '../../users/entities/user.entity.js';
 
 @Entity('commission_ledger')
@@ -22,6 +25,14 @@ export class CommissionLedger {
   @ManyToOne(() => User, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'agent_id' })
   agent: User;
+
+  @Column({
+    name: 'commission_model',
+    type: 'varchar',
+    length: 20,
+    default: CommissionModelType.FIXED,
+  })
+  commissionModel: CommissionModelType;
 
   @Column({ name: 'entry_type', type: 'varchar', length: 40 })
   entryType: LedgerEntryType;

@@ -1,0 +1,207 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import {
+  MfsChannelCode,
+  MfsLimitMode,
+  MfsLimitResetPolicy,
+  MfsTransactionStatus,
+  MfsTransactionType,
+} from '../../common/enums/investment.enum.js';
+
+export class CreateMfsTransactionDto {
+  @ApiProperty({ enum: MfsChannelCode, example: MfsChannelCode.BKASH })
+  @IsEnum(MfsChannelCode)
+  channelCode: MfsChannelCode;
+
+  @ApiProperty({ enum: MfsTransactionType, example: MfsTransactionType.CASH_IN })
+  @IsEnum(MfsTransactionType)
+  transactionType: MfsTransactionType;
+
+  @ApiProperty({ example: 10000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  amount: number;
+
+  @ApiProperty({ example: 'BKS-TRX-20261207-001' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  externalReferenceId: string;
+
+  @ApiPropertyOptional({ example: '01711000000' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  customerReference?: string;
+
+  @ApiPropertyOptional({ example: 'Cash-In from customer' })
+  @IsOptional()
+  @IsString()
+  notes?: string;
+
+  @ApiPropertyOptional({ example: 'mfs-idem-001' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  idempotencyKey?: string;
+}
+
+export class VerifyMfsTransactionDto {
+  @ApiPropertyOptional({
+    example: 'RECONCILIATION',
+    enum: ['PROVIDER_API', 'WEBHOOK', 'RECONCILIATION', 'ADMIN_REVIEW'],
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  verificationMethod?: string;
+
+  @ApiPropertyOptional({ example: 'PROV-REF-998877' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  providerReference?: string;
+
+  @ApiPropertyOptional({ example: 'Verified against bKash Merchant statement' })
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+}
+
+export class UpdateMfsTransactionStatusDto {
+  @ApiProperty({
+    enum: [
+      MfsTransactionStatus.PROCESSING,
+      MfsTransactionStatus.FAILED,
+      MfsTransactionStatus.REJECTED,
+      MfsTransactionStatus.REVERSED,
+      MfsTransactionStatus.REFUNDED,
+    ],
+  })
+  @IsEnum(MfsTransactionStatus)
+  status: MfsTransactionStatus;
+
+  @ApiPropertyOptional({ example: 'Provider reference mismatch' })
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+}
+
+export class UpsertMfsCommissionSettingDto {
+  @ApiPropertyOptional({
+    description: 'Null/omitted = global default; number = individual agent override',
+    example: 2,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  agentId?: number | null;
+
+  @ApiProperty({ example: 0.5 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  cashInRate: number;
+
+  @ApiProperty({ example: 1.0 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  cashOutRate: number;
+
+  @ApiProperty({ example: 100 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  minTransactionAmount: number;
+
+  @ApiProperty({ example: 50000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  maxTransactionAmount: number;
+
+  @ApiProperty({ example: 100000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  dailyCombinedLimit: number;
+
+  @ApiPropertyOptional({ example: 50000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  dailyCashInLimit?: number | null;
+
+  @ApiPropertyOptional({ example: 50000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  dailyCashOutLimit?: number | null;
+
+  @ApiPropertyOptional({ enum: MfsLimitMode, default: MfsLimitMode.COMBINED })
+  @IsOptional()
+  @IsEnum(MfsLimitMode)
+  limitMode?: MfsLimitMode;
+
+  @ApiPropertyOptional({
+    enum: MfsLimitResetPolicy,
+    default: MfsLimitResetPolicy.CALENDAR_DAY,
+  })
+  @IsOptional()
+  @IsEnum(MfsLimitResetPolicy)
+  resetPolicy?: MfsLimitResetPolicy;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class UpdatePaymentChannelDto {
+  @ApiPropertyOptional({ example: 'bKash Merchant' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+
+  @ApiPropertyOptional({ example: '01700-000001' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  merchantAccountNumber?: string | null;
+
+  @ApiPropertyOptional({ example: 'RECONCILIATION' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  verificationMode?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
