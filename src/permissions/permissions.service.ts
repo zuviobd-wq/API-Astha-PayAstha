@@ -1,0 +1,362 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, In, Repository } from 'typeorm';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { RoleName } from '../common/enums/role-name.enum.js';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
+import { RedisCacheService } from '../redis/redis-cache.service.js';
+import { Role } from '../roles/entities/role.entity.js';
+import { User } from '../users/entities/user.entity.js';
+import type { UserPermissionAssignmentItemDto } from './dto/assign-permissions.dto.js';
+import { Permission } from './entities/permission.entity.js';
+import { RolePermission } from './entities/role-permission.entity.js';
+import { UserPermission } from './entities/user-permission.entity.js';
+
+export interface RequestMeta {
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
+@Injectable()
+export class PermissionsService {
+  constructor(
+    @InjectRepository(Permission)
+    private readonly permissionRepo: Repository<Permission>,
+    @InjectRepository(RolePermission)
+    private readonly rolePermissionRepo: Repository<RolePermission>,
+    @InjectRepository(UserPermission)
+    private readonly userPermissionRepo: Repository<UserPermission>,
+    @InjectRepository(Role)
+    private readonly roleRepo: Repository<Role>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    private readonly dataSource: DataSource,
+    private readonly auditLogsService: AuditLogsService,
+    private readonly redisCache: RedisCacheService,
+  ) {}
+
+  private userPermissionsCacheKey(userId: number): string {
+    return `perm:user:${userId}`;
+  }
+
+  async invalidateUserPermissions(userId: number): Promise<void> {
+    await this.redisCache.del(this.userPermissionsCacheKey(userId));
+  }
+
+  async listAll(): Promise<Permission[]> {
+    return this.permissionRepo.find({
+      order: { module: 'ASC', action: 'ASC', permissionKey: 'ASC' },
+    });
+  }
+
+  /**
+   * Computes effective permission keys for a user.
+   * Precedence:
+   * 1. ADMIN role always has unrestricted access (all permissions).
+   * 2. Role permissions from `role_permissions`.
+   * 3. Explicit user-level overrides from `user_permissions` (`granted: true` adds, `granted: false` revokes).
+   */
+  async getEffectivePermissionKeys(
+    userId: number,
+    roleId: number,
+    roleName: string,
+  ): Promise<string[]> {
+    const cacheKey = this.userPermissionsCacheKey(userId);
+    const cached = await this.redisCache.get<string[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    if (roleName === RoleName.ADMIN) {
+      const all = await this.permissionRepo.find({ select: ['permissionKey'] });
+      const keys = all.map((p) => p.permissionKey).sort();
+      await this.redisCache.set(cacheKey, keys);
+      return keys;
+    }
+
+    const [rolePerms, userOverrides] = await Promise.all([
+      this.rolePermissionRepo.find({
+        where: { roleId },
+        relations: ['permission'],
+      }),
+      this.userPermissionRepo.find({
+        where: { userId },
+        relations: ['permission'],
+      }),
+    ]);
+
+    const effective = new Set<string>();
+    for (const rp of rolePerms) {
+      if (rp.permission) {
+        effective.add(rp.permission.permissionKey);
+      }
+    }
+
+    for (const up of userOverrides) {
+      if (!up.permission) continue;
+      if (up.granted) {
+        effective.add(up.permission.permissionKey);
+      } else {
+        effective.delete(up.permission.permissionKey);
+      }
+    }
+
+    const keys = Array.from(effective).sort();
+    await this.redisCache.set(cacheKey, keys);
+    return keys;
+  }
+
+  async getUserPermissionsDetails(targetUserId: number, actor?: AuthenticatedUser) {
+    const targetUser = await this.userRepo.findOne({
+      where: { id: targetUserId },
+      relations: ['role'],
+    });
+    if (!targetUser) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (
+      actor &&
+      actor.roleName !== RoleName.ADMIN &&
+      targetUser.role.name !== RoleName.EMPLOYEE &&
+      actor.id !== targetUser.id
+    ) {
+      throw new ForbiddenException('You are not authorized to view this user permissions');
+    }
+
+    const [effectiveKeys, overrides] = await Promise.all([
+      this.getEffectivePermissionKeys(
+        targetUser.id,
+        targetUser.roleId,
+        targetUser.role.name,
+      ),
+      this.userPermissionRepo.find({
+        where: { userId: targetUser.id },
+        relations: ['permission'],
+      }),
+    ]);
+
+    return {
+      userId: targetUser.id,
+      role: targetUser.role.name,
+      effectivePermissions: effectiveKeys,
+      overrides: overrides.map((o) => ({
+        permissionKey: o.permission.permissionKey,
+        granted: o.granted,
+      })),
+    };
+  }
+
+  /**
+   * Validates that an actor is allowed to delegate the requested permissions to a target user.
+   */
+  validateDelegationAuthority(
+    actor: AuthenticatedUser,
+    targetRoleName: string,
+    requestedPermissionKeys: string[],
+  ): void {
+    if (actor.roleName === RoleName.ADMIN) {
+      return;
+    }
+
+    if (targetRoleName !== RoleName.EMPLOYEE) {
+      throw new ForbiddenException(
+        'Only ADMIN can assign permissions to ADMIN or AGENT accounts',
+      );
+    }
+
+    const actorPermSet = new Set(actor.permissions);
+    if (!actorPermSet.has('employees.permissions.assign')) {
+      throw new ForbiddenException(
+        'You do not have permission to assign employee permissions',
+      );
+    }
+
+    const unauthorized = requestedPermissionKeys.filter(
+      (key) => !actorPermSet.has(key),
+    );
+    if (unauthorized.length > 0) {
+      throw new ForbiddenException(
+        `Privilege escalation denied: cannot assign permissions you do not possess (${unauthorized.join(', ')})`,
+      );
+    }
+  }
+
+  async assignUserPermissions(
+    actor: AuthenticatedUser,
+    targetUserId: number,
+    items: UserPermissionAssignmentItemDto[],
+    meta: RequestMeta,
+  ) {
+    const targetUser = await this.userRepo.findOne({
+      where: { id: targetUserId },
+      relations: ['role'],
+    });
+    if (!targetUser) {
+      throw new NotFoundException('Target user not found');
+    }
+
+    if (targetUser.role.name === RoleName.ADMIN && actor.roleName !== RoleName.ADMIN) {
+      throw new ForbiddenException('Cannot modify ADMIN permissions');
+    }
+
+    const uniqueKeys = Array.from(new Set(items.map((i) => i.permissionKey)));
+    const grantedKeys = items.filter((i) => i.granted).map((i) => i.permissionKey);
+
+    // Prevent privilege escalation
+    this.validateDelegationAuthority(actor, targetUser.role.name, grantedKeys);
+
+    const foundPermissions =
+      uniqueKeys.length > 0
+        ? await this.permissionRepo.find({
+            where: { permissionKey: In(uniqueKeys) },
+          })
+        : [];
+
+    if (foundPermissions.length !== uniqueKeys.length) {
+      const foundSet = new Set(foundPermissions.map((p) => p.permissionKey));
+      const missing = uniqueKeys.filter((k) => !foundSet.has(k));
+      throw new BadRequestException(
+        `Unknown permission keys: ${missing.join(', ')}`,
+      );
+    }
+
+    const permMap = new Map(foundPermissions.map((p) => [p.permissionKey, p]));
+    const previousEffective = await this.getEffectivePermissionKeys(
+      targetUser.id,
+      targetUser.roleId,
+      targetUser.role.name,
+    );
+
+    await this.dataSource.transaction(async (manager) => {
+      const upRepo = manager.getRepository(UserPermission);
+      await upRepo.delete({ userId: targetUser.id });
+
+      if (items.length > 0) {
+        const entities = items.map((item) => {
+          const perm = permMap.get(item.permissionKey)!;
+          return upRepo.create({
+            userId: targetUser.id,
+            permissionId: perm.id,
+            granted: item.granted,
+            grantedById: actor.id,
+          });
+        });
+        await upRepo.save(entities);
+      }
+    });
+
+    await this.invalidateUserPermissions(targetUser.id);
+    const updatedEffective = await this.getEffectivePermissionKeys(
+      targetUser.id,
+      targetUser.roleId,
+      targetUser.role.name,
+    );
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: targetUser.id,
+      action: 'PERMISSIONS_ASSIGNED',
+      module: 'permissions',
+      description: `Updated permissions for user ${targetUser.email}`,
+      oldValues: { effectivePermissions: previousEffective },
+      newValues: { effectivePermissions: updatedEffective },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      userId: targetUser.id,
+      role: targetUser.role.name,
+      effectivePermissions: updatedEffective,
+    };
+  }
+
+  async assignRolePermissions(
+    actor: AuthenticatedUser,
+    roleId: number,
+    permissionKeys: string[],
+    meta: RequestMeta,
+  ) {
+    if (actor.roleName !== RoleName.ADMIN) {
+      throw new ForbiddenException('Only ADMIN can modify role permissions');
+    }
+
+    const role = await this.roleRepo.findOne({ where: { id: roleId } });
+    if (!role) {
+      throw new NotFoundException('Role not found');
+    }
+
+    if (role.name === RoleName.ADMIN) {
+      throw new BadRequestException(
+        'ADMIN role has unrestricted system access and cannot be restricted',
+      );
+    }
+
+    const uniqueKeys = Array.from(new Set(permissionKeys));
+    const permissions =
+      uniqueKeys.length > 0
+        ? await this.permissionRepo.find({
+            where: { permissionKey: In(uniqueKeys) },
+          })
+        : [];
+
+    if (permissions.length !== uniqueKeys.length) {
+      const foundSet = new Set(permissions.map((p) => p.permissionKey));
+      const missing = uniqueKeys.filter((k) => !foundSet.has(k));
+      throw new BadRequestException(
+        `Unknown permission keys: ${missing.join(', ')}`,
+      );
+    }
+
+    const previousRolePerms = await this.rolePermissionRepo.find({
+      where: { roleId: role.id },
+      relations: ['permission'],
+    });
+    const oldKeys = previousRolePerms.map((rp) => rp.permission.permissionKey).sort();
+
+    await this.dataSource.transaction(async (manager) => {
+      const rpRepo = manager.getRepository(RolePermission);
+      await rpRepo.delete({ roleId: role.id });
+
+      if (permissions.length > 0) {
+        const entities = permissions.map((perm) =>
+          rpRepo.create({
+            roleId: role.id,
+            permissionId: perm.id,
+            grantedById: actor.id,
+          }),
+        );
+        await rpRepo.save(entities);
+      }
+    });
+
+    await this.redisCache.delByPattern('perm:user:*');
+
+    const newKeys = permissions.map((p) => p.permissionKey).sort();
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      action: 'ROLE_PERMISSIONS_UPDATED',
+      module: 'roles',
+      description: `Updated permissions for role ${role.name}`,
+      oldValues: { role: role.name, permissions: oldKeys },
+      newValues: { role: role.name, permissions: newKeys },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      role: {
+        id: role.id,
+        name: role.name,
+      },
+      permissions: newKeys,
+    };
+  }
+}

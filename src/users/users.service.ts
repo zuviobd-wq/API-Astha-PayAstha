@@ -1,0 +1,533 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import * as argon2 from 'argon2';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { RoleName } from '../common/enums/role-name.enum.js';
+import { UserStatus } from '../common/enums/user-status.enum.js';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
+import { Permission } from '../permissions/entities/permission.entity.js';
+import { UserPermission } from '../permissions/entities/user-permission.entity.js';
+import {
+  PermissionsService,
+  type RequestMeta,
+} from '../permissions/permissions.service.js';
+import { Role } from '../roles/entities/role.entity.js';
+import { SessionsService } from '../sessions/sessions.service.js';
+import type { CreateUserDto } from './dto/create-user.dto.js';
+import type { UpdateUserDto } from './dto/update-user.dto.js';
+import { User } from './entities/user.entity.js';
+
+export const ARGON2_OPTIONS = {
+  type: argon2.argon2id as 0 | 1 | 2,
+  memoryCost: 65536,
+  timeCost: 3,
+  parallelism: 1,
+  raw: false as const,
+};
+
+export async function hashPassword(password: string): Promise<string> {
+  return argon2.hash(password, ARGON2_OPTIONS);
+}
+
+@Injectable()
+export class UsersService {
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    @InjectRepository(Role)
+    private readonly roleRepo: Repository<Role>,
+    @InjectRepository(Permission)
+    private readonly permissionRepo: Repository<Permission>,
+    private readonly dataSource: DataSource,
+    private readonly permissionsService: PermissionsService,
+    private readonly sessionsService: SessionsService,
+    private readonly auditLogsService: AuditLogsService,
+  ) {}
+
+  private formatPublicUser(user: User, permissions: string[]) {
+    return {
+      id: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      phone: user.phone,
+      profileImage: user.profileImage,
+      role: user.role
+        ? {
+            id: user.role.id,
+            name: user.role.name,
+          }
+        : null,
+      status: user.status,
+      isEmailVerified: user.isEmailVerified,
+      permissions,
+      metadata: {
+        createdAt: user.createdAt,
+        createdBy: user.createdBy
+          ? { id: user.createdBy.id, name: user.createdBy.fullName }
+          : null,
+        createdIp: user.createdIp ?? null,
+        updatedAt: user.updatedAt,
+        updatedBy: user.updatedBy
+          ? { id: user.updatedBy.id, name: user.updatedBy.fullName }
+          : null,
+        updatedIp: user.updatedIp ?? null,
+        lastLoginAt: user.lastLoginAt ?? null,
+        lastLoginIp: user.lastLoginIp ?? null,
+        lastLoginUserAgent: user.lastLoginUserAgent ?? null,
+      },
+    };
+  }
+
+  async getMe(userId: number) {
+    const user = await this.userRepo.findOne({
+      where: { id: userId },
+      relations: ['role', 'createdBy', 'updatedBy'],
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const permissions = await this.permissionsService.getEffectivePermissionKeys(
+      user.id,
+      user.roleId,
+      user.role.name,
+    );
+
+    return this.formatPublicUser(user, permissions);
+  }
+
+  async createUser(
+    actor: AuthenticatedUser,
+    dto: CreateUserDto,
+    meta: RequestMeta,
+  ) {
+    // Enforce role creation authority
+    if (actor.roleName !== RoleName.ADMIN) {
+      if (dto.role !== RoleName.EMPLOYEE) {
+        throw new ForbiddenException(
+          'Only ADMIN can create ADMIN or AGENT accounts',
+        );
+      }
+      const actorPerms = new Set(actor.permissions);
+      if (!actorPerms.has('employees.create')) {
+        throw new ForbiddenException(
+          'You do not have permission to create employee accounts',
+        );
+      }
+    }
+
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const existingEmail = await this.userRepo.findOne({
+      where: { email: normalizedEmail },
+      withDeleted: true,
+    });
+    if (existingEmail) {
+      throw new ConflictException('Email is already registered');
+    }
+
+    if (dto.phone) {
+      const existingPhone = await this.userRepo.findOne({
+        where: { phone: dto.phone },
+        withDeleted: true,
+      });
+      if (existingPhone) {
+        throw new ConflictException('Phone number is already registered');
+      }
+    }
+
+    const targetRole = await this.roleRepo.findOne({
+      where: { name: dto.role },
+    });
+    if (!targetRole) {
+      throw new BadRequestException(`Role "${dto.role}" does not exist`);
+    }
+
+    const requestedPermissions = dto.permissions ?? [];
+    if (requestedPermissions.length > 0) {
+      const grantedKeys = requestedPermissions
+        .filter((p) => p.granted)
+        .map((p) => p.permissionKey);
+      this.permissionsService.validateDelegationAuthority(
+        actor,
+        targetRole.name,
+        grantedKeys,
+      );
+    }
+
+    const uniqueKeys = Array.from(
+      new Set(requestedPermissions.map((p) => p.permissionKey)),
+    );
+    const foundPermissions =
+      uniqueKeys.length > 0
+        ? await this.permissionRepo.find({
+            where: { permissionKey: In(uniqueKeys) },
+          })
+        : [];
+    if (foundPermissions.length !== uniqueKeys.length) {
+      const foundSet = new Set(foundPermissions.map((p) => p.permissionKey));
+      const missing = uniqueKeys.filter((k) => !foundSet.has(k));
+      throw new BadRequestException(
+        `Unknown permission keys: ${missing.join(', ')}`,
+      );
+    }
+    const permMap = new Map(foundPermissions.map((p) => [p.permissionKey, p]));
+
+    const passwordHash = await hashPassword(dto.password);
+
+    const savedUser = await this.dataSource.transaction(async (manager) => {
+      const uRepo = manager.getRepository(User);
+      const upRepo = manager.getRepository(UserPermission);
+
+      const newUser = uRepo.create({
+        fullName: dto.fullName.trim(),
+        email: normalizedEmail,
+        phone: dto.phone ?? null,
+        password: passwordHash,
+        profileImage: dto.profileImage ?? null,
+        roleId: targetRole.id,
+        status: dto.status ?? UserStatus.ACTIVE,
+        createdById: actor.id,
+        createdIp: meta.ipAddress,
+        createdUserAgent: meta.userAgent,
+        updatedById: actor.id,
+        updatedIp: meta.ipAddress,
+        updatedUserAgent: meta.userAgent,
+      });
+
+      const created = await uRepo.save(newUser);
+
+      if (requestedPermissions.length > 0) {
+        const permEntities = requestedPermissions.map((item) =>
+          upRepo.create({
+            userId: created.id,
+            permissionId: permMap.get(item.permissionKey)!.id,
+            granted: item.granted,
+            grantedById: actor.id,
+          }),
+        );
+        await upRepo.save(permEntities);
+      }
+
+      return created;
+    });
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: savedUser.id,
+      action: 'USER_CREATED',
+      module: 'users',
+      description: `Created ${targetRole.name} user ${savedUser.email}`,
+      newValues: {
+        id: savedUser.id,
+        email: savedUser.email,
+        role: targetRole.name,
+        status: savedUser.status,
+        assignedPermissions: requestedPermissions,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return this.getMe(savedUser.id);
+  }
+
+  async findAll(
+    actor: AuthenticatedUser,
+    options?: { page?: number; limit?: number; role?: RoleName; status?: UserStatus },
+  ) {
+    const page = Math.max(1, options?.page ?? 1);
+    const limit = Math.min(100, Math.max(1, options?.limit ?? 20));
+
+    const qb = this.userRepo
+      .createQueryBuilder('user')
+      .leftJoinAndSelect('user.role', 'role')
+      .leftJoin('user.createdBy', 'createdBy')
+      .leftJoin('user.updatedBy', 'updatedBy')
+      .addSelect(['createdBy.id', 'createdBy.fullName'])
+      .addSelect(['updatedBy.id', 'updatedBy.fullName'])
+      .orderBy('user.createdAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    // Non-admin users can only view EMPLOYEE accounts
+    if (actor.roleName !== RoleName.ADMIN) {
+      qb.andWhere('role.name = :employeeRole', {
+        employeeRole: RoleName.EMPLOYEE,
+      });
+    } else if (options?.role) {
+      qb.andWhere('role.name = :roleName', { roleName: options.role });
+    }
+
+    if (options?.status) {
+      qb.andWhere('user.status = :status', { status: options.status });
+    }
+
+    const [users, total] = await qb.getManyAndCount();
+    const items = await Promise.all(
+      users.map(async (u) => {
+        const perms = await this.permissionsService.getEffectivePermissionKeys(
+          u.id,
+          u.roleId,
+          u.role.name,
+        );
+        return this.formatPublicUser(u, perms);
+      }),
+    );
+
+    return {
+      items,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async findById(actor: AuthenticatedUser, id: number) {
+    const user = await this.userRepo.findOne({
+      where: { id },
+      relations: ['role', 'createdBy', 'updatedBy'],
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (
+      actor.roleName !== RoleName.ADMIN &&
+      user.role.name !== RoleName.EMPLOYEE &&
+      actor.id !== user.id
+    ) {
+      throw new ForbiddenException('You are not authorized to view this user');
+    }
+
+    const permissions = await this.permissionsService.getEffectivePermissionKeys(
+      user.id,
+      user.roleId,
+      user.role.name,
+    );
+    return this.formatPublicUser(user, permissions);
+  }
+
+  private async ensureNotLastActiveAdmin(targetUser: User): Promise<void> {
+    if (targetUser.role.name !== RoleName.ADMIN) {
+      return;
+    }
+
+    const activeAdminCount = await this.userRepo
+      .createQueryBuilder('u')
+      .innerJoin('u.role', 'r')
+      .where('r.name = :adminRole', { adminRole: RoleName.ADMIN })
+      .andWhere('u.status = :activeStatus', { activeStatus: UserStatus.ACTIVE })
+      .andWhere('u.deletedAt IS NULL')
+      .getCount();
+
+    if (activeAdminCount <= 1 && targetUser.status === UserStatus.ACTIVE) {
+      throw new BadRequestException(
+        'Cannot deactivate, demote, or delete the last active ADMIN account',
+      );
+    }
+  }
+
+  async updateUser(
+    actor: AuthenticatedUser,
+    id: number,
+    dto: UpdateUserDto,
+    meta: RequestMeta,
+  ) {
+    const user = await this.userRepo.findOne({
+      where: { id },
+      relations: ['role'],
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (actor.roleName !== RoleName.ADMIN) {
+      if (user.role.name !== RoleName.EMPLOYEE) {
+        throw new ForbiddenException(
+          'You are not authorized to update this user',
+        );
+      }
+      if (dto.role && dto.role !== RoleName.EMPLOYEE) {
+        throw new ForbiddenException('Only ADMIN can change user roles');
+      }
+    }
+
+    const oldValues: Record<string, unknown> = {
+      fullName: user.fullName,
+      phone: user.phone,
+      role: user.role.name,
+    };
+
+    if (dto.phone !== undefined && dto.phone !== user.phone) {
+      if (dto.phone !== null) {
+        const existingPhone = await this.userRepo.findOne({
+          where: { phone: dto.phone },
+          withDeleted: true,
+        });
+        if (existingPhone && existingPhone.id !== user.id) {
+          throw new ConflictException('Phone number is already in use');
+        }
+      }
+      user.phone = dto.phone;
+    }
+
+    if (dto.fullName !== undefined) {
+      user.fullName = dto.fullName.trim();
+    }
+    if (dto.profileImage !== undefined) {
+      user.profileImage = dto.profileImage;
+    }
+
+    if (dto.role !== undefined && dto.role !== user.role.name) {
+      await this.ensureNotLastActiveAdmin(user);
+      const newRole = await this.roleRepo.findOne({
+        where: { name: dto.role },
+      });
+      if (!newRole) {
+        throw new BadRequestException(`Role "${dto.role}" not found`);
+      }
+      user.roleId = newRole.id;
+      user.role = newRole;
+    }
+
+    user.updatedById = actor.id;
+    user.updatedIp = meta.ipAddress;
+    user.updatedUserAgent = meta.userAgent;
+
+    await this.userRepo.save(user);
+    await this.permissionsService.invalidateUserPermissions(user.id);
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: user.id,
+      action: 'USER_UPDATED',
+      module: 'users',
+      description: `Updated user ${user.email}`,
+      oldValues,
+      newValues: {
+        fullName: user.fullName,
+        phone: user.phone,
+        role: user.role.name,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return this.getMe(user.id);
+  }
+
+  async updateUserStatus(
+    actor: AuthenticatedUser,
+    id: number,
+    status: UserStatus,
+    meta: RequestMeta,
+  ) {
+    const user = await this.userRepo.findOne({
+      where: { id },
+      relations: ['role'],
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (actor.roleName !== RoleName.ADMIN && user.role.name !== RoleName.EMPLOYEE) {
+      throw new ForbiddenException(
+        'You are not authorized to change this user status',
+      );
+    }
+
+    if (actor.id === user.id && status !== UserStatus.ACTIVE) {
+      throw new BadRequestException('You cannot deactivate your own account');
+    }
+
+    if (status !== UserStatus.ACTIVE) {
+      await this.ensureNotLastActiveAdmin(user);
+    }
+
+    const oldStatus = user.status;
+    user.status = status;
+    user.updatedById = actor.id;
+    user.updatedIp = meta.ipAddress;
+    user.updatedUserAgent = meta.userAgent;
+
+    await this.userRepo.save(user);
+    await this.permissionsService.invalidateUserPermissions(user.id);
+
+    if (status !== UserStatus.ACTIVE) {
+      await this.sessionsService.revokeAllUserSessions(user.id);
+    }
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: user.id,
+      action:
+        status === UserStatus.ACTIVE ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+      module: 'users',
+      description: `Changed status for ${user.email} from ${oldStatus} to ${status}`,
+      oldValues: { status: oldStatus },
+      newValues: { status },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return this.getMe(user.id);
+  }
+
+  async softDeleteUser(
+    actor: AuthenticatedUser,
+    id: number,
+    meta: RequestMeta,
+  ) {
+    const user = await this.userRepo.findOne({
+      where: { id, deletedAt: IsNull() },
+      relations: ['role'],
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (actor.roleName !== RoleName.ADMIN && user.role.name !== RoleName.EMPLOYEE) {
+      throw new ForbiddenException(
+        'You are not authorized to delete this user',
+      );
+    }
+
+    if (actor.id === user.id) {
+      throw new BadRequestException('You cannot delete your own account');
+    }
+
+    await this.ensureNotLastActiveAdmin(user);
+
+    user.updatedById = actor.id;
+    user.updatedIp = meta.ipAddress;
+    user.updatedUserAgent = meta.userAgent;
+    user.status = UserStatus.INACTIVE;
+    await this.userRepo.save(user);
+    await this.permissionsService.invalidateUserPermissions(user.id);
+    await this.userRepo.softDelete(user.id);
+    await this.sessionsService.revokeAllUserSessions(user.id);
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: user.id,
+      action: 'USER_DELETED',
+      module: 'users',
+      description: `Soft-deleted user ${user.email}`,
+      oldValues: { email: user.email, role: user.role.name },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { id: user.id, deleted: true };
+  }
+}

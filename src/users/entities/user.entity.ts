@@ -1,31 +1,110 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { UserStatus } from '../../common/enums/user-status.enum.js';
+import { Role } from '../../roles/entities/role.entity.js';
 
 @Entity('users')
+@Index('IDX_USERS_ROLE_ID', ['roleId'])
+@Index('IDX_USERS_STATUS', ['status'])
 export class User {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
+  @PrimaryGeneratedColumn('increment')
+  id: number;
 
-  @Column({ type: 'varchar', length: 100 })
-  name: string;
+  @Column({ name: 'full_name', type: 'varchar', length: 150 })
+  fullName: string;
 
   @Column({ type: 'varchar', length: 255, unique: true })
   email: string;
 
-  @Column({ type: 'varchar', length: 255 })
+  @Column({ type: 'varchar', length: 30, nullable: true, unique: true })
+  phone: string | null;
+
+  @Column({ type: 'varchar', length: 255, select: false })
   password: string;
 
-  @Column({ type: 'boolean', default: true, name: 'is_active' })
-  isActive: boolean;
+  @Column({ name: 'profile_image', type: 'varchar', length: 500, nullable: true })
+  profileImage: string | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @Column({ name: 'role_id', type: 'integer' })
+  roleId: number;
+
+  @ManyToOne(() => Role, (role) => role.users, { eager: false })
+  @JoinColumn({ name: 'role_id' })
+  role: Role;
+
+  @Column({
+    type: 'varchar',
+    length: 30,
+    default: UserStatus.ACTIVE,
+  })
+  status: UserStatus;
+
+  @Column({ name: 'is_email_verified', type: 'boolean', default: false })
+  isEmailVerified: boolean;
+
+  @Column({ name: 'failed_login_attempts', type: 'int', default: 0, select: false })
+  failedLoginAttempts: number;
+
+  @Column({ name: 'locked_until', type: 'timestamptz', nullable: true, select: false })
+  lockedUntil: Date | null;
+
+  @Column({ name: 'last_login_at', type: 'timestamptz', nullable: true })
+  lastLoginAt: Date | null;
+
+  @Column({ name: 'last_login_ip', type: 'varchar', length: 45, nullable: true })
+  lastLoginIp: string | null;
+
+  @Column({ name: 'last_login_user_agent', type: 'text', nullable: true })
+  lastLoginUserAgent: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @Column({ name: 'created_by', type: 'integer', nullable: true })
+  createdById: number | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'created_by' })
+  createdBy: User | null;
+
+  @Column({ name: 'created_ip', type: 'varchar', length: 45, nullable: true })
+  createdIp: string | null;
+
+  @Column({ name: 'created_user_agent', type: 'text', nullable: true })
+  createdUserAgent: string | null;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
+
+  @Column({ name: 'updated_by', type: 'integer', nullable: true })
+  updatedById: number | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'updated_by' })
+  updatedBy: User | null;
+
+  @Column({ name: 'updated_ip', type: 'varchar', length: 45, nullable: true })
+  updatedIp: string | null;
+
+  @Column({ name: 'updated_user_agent', type: 'text', nullable: true })
+  updatedUserAgent: string | null;
+
+  @DeleteDateColumn({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+  deletedAt: Date | null;
+
+  @OneToMany('UserPermission', 'user')
+  userPermissions: unknown[];
+
+  @OneToMany('RefreshSession', 'user')
+  refreshSessions: unknown[];
 }

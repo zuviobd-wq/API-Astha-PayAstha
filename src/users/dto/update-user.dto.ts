@@ -1,0 +1,40 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsEnum,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
+import { RoleName } from '../../common/enums/role-name.enum.js';
+import { UserStatus } from '../../common/enums/user-status.enum.js';
+
+export class UpdateUserDto {
+  @ApiPropertyOptional({ example: 'Rahim Uddin' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  fullName?: string;
+
+  @ApiPropertyOptional({ example: '01700000001', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  phone?: string | null;
+
+  @ApiPropertyOptional({ example: 'https://cdn.example.com/avatar.png', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  profileImage?: string | null;
+
+  @ApiPropertyOptional({ enum: RoleName })
+  @IsOptional()
+  @IsEnum(RoleName)
+  role?: RoleName;
+}
+
+export class UpdateUserStatusDto {
+  @ApiProperty({ enum: UserStatus, example: UserStatus.ACTIVE })
+  @IsEnum(UserStatus)
+  status: UserStatus;
+}
