@@ -15,11 +15,13 @@ import {
   MfsVerificationStatus,
 } from '../../common/enums/investment.enum.js';
 import { User } from '../../users/entities/user.entity.js';
+import { InvestmentPlan } from '../../investment-plans/entities/investment-plan.entity.js';
 import { PaymentChannel } from './payment-channel.entity.js';
 
 @Entity('mfs_transactions')
 @Index('IDX_MFS_TX_AGENT_DATE_TYPE', ['agentId', 'transactionDate', 'transactionType'])
 @Index('IDX_MFS_TX_STATUS_VERIFICATION', ['status', 'verificationStatus'])
+@Index('IDX_MFS_TX_CATEGORY_CREATED', ['categoryId', 'createdAt'])
 export class MfsTransaction {
   @PrimaryGeneratedColumn('increment')
   id: number;
@@ -40,6 +42,13 @@ export class MfsTransaction {
   @ManyToOne(() => PaymentChannel, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'payment_channel_id' })
   paymentChannel: PaymentChannel;
+
+  @Column({ name: 'category_id', type: 'integer', nullable: true })
+  categoryId: number | null;
+
+  @ManyToOne(() => InvestmentPlan, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'category_id' })
+  category: InvestmentPlan | null;
 
   @Column({ name: 'channel_code', type: 'varchar', length: 30 })
   channelCode: MfsChannelCode;

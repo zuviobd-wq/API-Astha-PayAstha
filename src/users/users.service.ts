@@ -115,7 +115,7 @@ export class UsersService {
     if (actor.roleName !== RoleName.ADMIN) {
       if (dto.role !== RoleName.EMPLOYEE) {
         throw new ForbiddenException(
-          'Only ADMIN can create ADMIN or AGENT accounts',
+          'Only ADMIN can create ADMIN, AGENT, or STAR accounts',
         );
       }
       const actorPerms = new Set(actor.permissions);

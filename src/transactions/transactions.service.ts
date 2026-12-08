@@ -5,10 +5,12 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
-import { DataSource, MoreThanOrEqual, Repository } from 'typeorm';
+import { randomUUID } from 'node:crypto';
+import { DataSource, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import {
   AgentTransactionStatus,
+  AgentPayoutMethod,
   InvestmentStatus,
 } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
@@ -16,7 +18,11 @@ import { formatMoney, toDecimal } from '../common/utils/decimal.util.js';
 import { Investment } from '../investments/entities/investment.entity.js';
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import { User } from '../users/entities/user.entity.js';
-import type { CreateAgentTransactionDto } from './dto/transaction.dto.js';
+import type {
+  CompleteAgentTransactionDto,
+  CreateAgentTransactionDto,
+  RejectAgentTransactionDto,
+} from './dto/transaction.dto.js';
 import { AgentTransaction } from './entities/agent-transaction.entity.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -35,7 +41,7 @@ export class TransactionsService {
   async getDailyLimitStatus(agentId: number, now: Date = new Date()) {
     const windowStart = new Date(now.getTime() - TWENTY_FOUR_HOURS_MS);
 
-    const [approvedInvestments, recentTransactions] = await Promise.all([
+    const [approvedInvestments, recentTransactions, pendingTransactions] = await Promise.all([
       this.investmentRepo.find({
         where: { agentId, status: InvestmentStatus.APPROVED },
       }),
@@ -43,9 +49,9 @@ export class TransactionsService {
         where: {
           agentId,
           status: AgentTransactionStatus.COMPLETED,
-          createdAt: MoreThanOrEqual(windowStart),
         },
       }),
+      this.txRepo.find({ where: { agentId, status: AgentTransactionStatus.PENDING } }),
     ]);
 
     const activeInvestments = approvedInvestments.filter(
@@ -57,16 +63,24 @@ export class TransactionsService {
       new Decimal(0),
     );
 
-    const usedAmount = recentTransactions.reduce(
+    const recentCompleted = recentTransactions.filter(
+      (tx) => (tx.processedAt ?? tx.createdAt) >= windowStart,
+    );
+    const usedAmount = recentCompleted.reduce(
+      (sum, tx) => sum.plus(toDecimal(tx.amount)),
+      new Decimal(0),
+    );
+    const reservedAmount = pendingTransactions.reduce(
       (sum, tx) => sum.plus(toDecimal(tx.amount)),
       new Decimal(0),
     );
 
-    const remaining = Decimal.max(new Decimal(0), dailyLimit.minus(usedAmount));
+    const remaining = Decimal.max(new Decimal(0), dailyLimit.minus(usedAmount).minus(reservedAmount));
 
     return {
       dailyTransactionLimit: formatMoney(dailyLimit),
       usedTransactionAmount: formatMoney(usedAmount),
+      reservedTransactionAmount: formatMoney(reservedAmount),
       remainingTransactionLimit: formatMoney(remaining),
       windowHours: 24,
       windowStart: windowStart.toISOString(),
@@ -88,11 +102,12 @@ export class TransactionsService {
       }
     }
 
-    const refNumber = dto.referenceNumber.trim();
-    const existingRef = await this.txRepo.findOne({
-      where: { referenceNumber: refNumber },
-    });
-    if (existingRef) {
+    if (dto.payoutMethod === AgentPayoutMethod.BANK_TRANSFER && !dto.bankName?.trim()) {
+      throw new BadRequestException('Bank name is required for bank transfers');
+    }
+
+    const refNumber = dto.referenceNumber?.trim() || `REQ-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    if (await this.txRepo.findOne({ where: { referenceNumber: refNumber } })) {
       throw new ConflictException('Duplicate transaction reference number');
     }
 
@@ -132,18 +147,26 @@ export class TransactionsService {
           where: {
             agentId: actor.id,
             status: AgentTransactionStatus.COMPLETED,
-            createdAt: MoreThanOrEqual(windowStart),
           },
         });
 
-      const usedAmount = recentTransactions.reduce(
+      const usedAmount = recentTransactions.filter(
+        (tx) => (tx.processedAt ?? tx.createdAt) >= windowStart,
+      ).reduce(
+        (sum, tx) => sum.plus(toDecimal(tx.amount)),
+        new Decimal(0),
+      );
+      const pendingTransactions = await manager.getRepository(AgentTransaction).find({
+        where: { agentId: actor.id, status: AgentTransactionStatus.PENDING },
+      });
+      const reservedAmount = pendingTransactions.reduce(
         (sum, tx) => sum.plus(toDecimal(tx.amount)),
         new Decimal(0),
       );
 
       const remaining = Decimal.max(
         new Decimal(0),
-        dailyLimit.minus(usedAmount),
+        dailyLimit.minus(usedAmount).minus(reservedAmount),
       );
 
       if (requestAmount.gt(remaining)) {
@@ -157,12 +180,18 @@ export class TransactionsService {
         repo.create({
           agentId: actor.id,
           amount: formatMoney(requestAmount),
-          transactionType: dto.transactionType.trim(),
+          transactionType: dto.transactionType,
           referenceNumber: refNumber,
           idempotencyKey: dto.idempotencyKey ?? null,
           recipientInfo: dto.recipientInfo?.trim() ?? null,
           notes: dto.notes?.trim() ?? null,
-          status: AgentTransactionStatus.COMPLETED,
+          payoutMethod: dto.payoutMethod,
+          accountHolderName: dto.accountHolderName.trim(),
+          accountNumber: dto.accountNumber.trim(),
+          bankName: dto.bankName?.trim() || null,
+          limitAtRequest: formatMoney(dailyLimit),
+          remainingLimitAtRequest: formatMoney(remaining),
+          status: AgentTransactionStatus.PENDING,
         }),
       );
     });
@@ -170,7 +199,7 @@ export class TransactionsService {
     await this.auditLogsService.record({
       actorUserId: actor.id,
       targetUserId: actor.id,
-      action: 'AGENT_TRANSACTION_CREATED',
+      action: 'AGENT_TRANSACTION_REQUESTED',
       module: 'transactions',
       description: `Recorded transaction ${saved.referenceNumber} for ${saved.amount}`,
       newValues: {
@@ -182,6 +211,47 @@ export class TransactionsService {
       userAgent: meta.userAgent,
     });
 
+    return saved;
+  }
+
+  async completeAdmin(id: number, admin: AuthenticatedUser, dto: CompleteAgentTransactionDto, meta: RequestMeta) {
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(AgentTransaction);
+      const tx = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!tx) throw new BadRequestException('Transaction request not found');
+      if (tx.status !== AgentTransactionStatus.PENDING) throw new ConflictException('Only pending requests can be completed');
+      tx.status = AgentTransactionStatus.COMPLETED;
+      tx.processedAt = new Date();
+      tx.processedById = admin.id;
+      tx.payoutReference = dto.payoutReference.trim();
+      tx.adminRemarks = dto.adminRemarks?.trim() || null;
+      return repo.save(tx);
+    });
+    await this.auditLogsService.record({
+      actorUserId: admin.id, targetUserId: saved.agentId, action: 'AGENT_TRANSACTION_PAID', module: 'transactions',
+      description: `Payout completed for request ${saved.referenceNumber}`,
+      newValues: { id: saved.id, payoutReference: saved.payoutReference }, ipAddress: meta.ipAddress, userAgent: meta.userAgent,
+    });
+    return saved;
+  }
+
+  async rejectAdmin(id: number, admin: AuthenticatedUser, dto: RejectAgentTransactionDto, meta: RequestMeta) {
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(AgentTransaction);
+      const tx = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!tx) throw new BadRequestException('Transaction request not found');
+      if (tx.status !== AgentTransactionStatus.PENDING) throw new ConflictException('Only pending requests can be rejected');
+      tx.status = AgentTransactionStatus.FAILED;
+      tx.processedAt = new Date();
+      tx.processedById = admin.id;
+      tx.adminRemarks = dto.adminRemarks.trim();
+      return repo.save(tx);
+    });
+    await this.auditLogsService.record({
+      actorUserId: admin.id, targetUserId: saved.agentId, action: 'AGENT_TRANSACTION_REJECTED', module: 'transactions',
+      description: `Payout request rejected: ${saved.referenceNumber}`,
+      newValues: { id: saved.id, adminRemarks: saved.adminRemarks }, ipAddress: meta.ipAddress, userAgent: meta.userAgent,
+    });
     return saved;
   }
 

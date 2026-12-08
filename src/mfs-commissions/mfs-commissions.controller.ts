@@ -71,6 +71,14 @@ export class MfsCommissionsController {
     return { success: true, message: 'MFS daily limit loaded', data };
   }
 
+  @Get('mfs/balance')
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'Get current and reserved agent account balance' })
+  async getMyBalance(@CurrentUser() user: AuthenticatedUser) {
+    const data = await this.mfsService.getAgentBalance(user.id);
+    return { success: true, message: 'Agent balance loaded', data };
+  }
+
   @Post('mfs/transactions')
   @RequirePermissions('mfs_transactions.create')
   @ApiOperation({
@@ -98,6 +106,7 @@ export class MfsCommissionsController {
   @ApiOperation({ summary: 'List authenticated agent MFS transactions' })
   async listMyTransactions(
     @CurrentUser() user: AuthenticatedUser,
+    @Query('categoryId') categoryId?: string,
     @Query('channelCode') channelCode?: MfsChannelCode,
     @Query('transactionType') transactionType?: MfsTransactionType,
     @Query('status') status?: MfsTransactionStatus,
@@ -108,6 +117,7 @@ export class MfsCommissionsController {
   ) {
     const data = await this.mfsService.listTransactions({
       agentId: user.id,
+      categoryId: categoryId ? Number(categoryId) : undefined,
       channelCode,
       transactionType,
       status,
@@ -202,6 +212,7 @@ export class MfsCommissionsController {
   @ApiOperation({ summary: 'Admin: list all agents MFS transactions with filters' })
   async listAdminTransactions(
     @Query('agentId') agentId?: string,
+    @Query('categoryId') categoryId?: string,
     @Query('channelCode') channelCode?: MfsChannelCode,
     @Query('transactionType') transactionType?: MfsTransactionType,
     @Query('status') status?: MfsTransactionStatus,
@@ -212,6 +223,7 @@ export class MfsCommissionsController {
   ) {
     const data = await this.mfsService.listTransactions({
       agentId: agentId ? Number(agentId) : undefined,
+      categoryId: categoryId ? Number(categoryId) : undefined,
       channelCode,
       transactionType,
       status,

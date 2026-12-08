@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,16 +9,23 @@ import { IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
-import {
-  calculateDailyCommission,
-  formatMoney,
-} from '../common/utils/decimal.util.js';
+import { formatMoney } from '../common/utils/decimal.util.js';
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import type {
   CreateInvestmentPlanDto,
   UpdateInvestmentPlanDto,
 } from './dto/investment-plan.dto.js';
 import { InvestmentPlan } from './entities/investment-plan.entity.js';
+
+export interface CategoryListOptions {
+  page?: number;
+  limit?: number;
+  search?: string;
+  status?: PlanStatus;
+  homepageVisible?: boolean;
+  sortBy?: 'name' | 'displayOrder' | 'createdAt' | 'cashInRate' | 'cashOutRate';
+  sortOrder?: 'ASC' | 'DESC';
+}
 
 @Injectable()
 export class InvestmentPlansService {
@@ -27,202 +35,262 @@ export class InvestmentPlansService {
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
-  private serializePlan(plan: InvestmentPlan) {
+  private serializeCategory(category: InvestmentPlan) {
     return {
-      ...plan,
-      estimatedDailyCommission: calculateDailyCommission(
-        plan.investmentAmount,
-        plan.dailyCommissionRate,
-      ),
+      ...category,
+      fullDescription: category.fullDescription || category.description,
+      shortDescription: category.shortDescription || category.description.slice(0, 240),
     };
   }
 
-  async findAllPublic() {
-    const plans = await this.planRepo.find({
-      where: { status: PlanStatus.ACTIVE, deletedAt: IsNull() },
-      order: { investmentAmount: 'ASC' },
-    });
-    return plans.map((p) => this.serializePlan(p));
+  private slugify(value: string) {
+    const slug = value
+      .normalize('NFKD')
+      .toLowerCase()
+      .trim()
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return slug || `category-${Date.now()}`;
   }
 
-  async findOnePublic(id: number) {
-    const plan = await this.planRepo.findOne({
-      where: { id, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
-    });
-    if (!plan) {
-      throw new NotFoundException('Active investment plan not found');
+  private async assertUniqueSlug(slug: string, exceptId?: number) {
+    const existing = await this.planRepo.findOne({ where: { slug } });
+    if (existing && existing.id !== exceptId) {
+      throw new ConflictException('Category slug is already in use');
     }
-    return this.serializePlan(plan);
   }
 
-  async findAllAdmin() {
-    const plans = await this.planRepo.find({
-      where: { deletedAt: IsNull() },
-      order: { createdAt: 'DESC' },
+  private validateAmountBounds(minAmount: number, maxAmount: number) {
+    if (minAmount > maxAmount) {
+      throw new BadRequestException('Minimum transaction limit cannot exceed maximum transaction limit');
+    }
+  }
+
+  async findAllPublic(homepageOnly = false) {
+    const categories = await this.planRepo.find({
+      where: {
+        status: PlanStatus.ACTIVE,
+        deletedAt: IsNull(),
+        ...(homepageOnly ? { isHomepageVisible: true } : {}),
+      },
+      order: { displayOrder: 'ASC', name: 'ASC' },
     });
-    const activeCount = plans.filter((p) => p.status === PlanStatus.ACTIVE).length;
+    return categories.map((category) => this.serializeCategory(category));
+  }
+
+  async findOnePublic(slug: string) {
+    const category = await this.planRepo.findOne({
+      where: { slug, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+    });
+    if (!category) throw new NotFoundException('Published category not found');
+    return this.serializeCategory(category);
+  }
+
+  async findOneAdmin(id: number) {
+    const category = await this.planRepo.findOne({
+      where: { id, deletedAt: IsNull() },
+    });
+    if (!category) throw new NotFoundException('Category not found');
+    return this.serializeCategory(category);
+  }
+
+  async findAllAdmin(options: CategoryListOptions = {}) {
+    const page = Math.max(1, options.page ?? 1);
+    const limit = Math.min(100, Math.max(1, options.limit ?? 20));
+    const requestedSortBy = options.sortBy ?? 'displayOrder';
+    const sortBy: NonNullable<CategoryListOptions['sortBy']> = [
+      'name',
+      'displayOrder',
+      'createdAt',
+      'cashInRate',
+      'cashOutRate',
+    ].includes(requestedSortBy)
+      ? requestedSortBy
+      : 'displayOrder';
+    const sortOrder = options.sortOrder ?? 'ASC';
+    const query = this.planRepo.createQueryBuilder('category')
+      .where('category.deletedAt IS NULL');
+
+    if (options.status) query.andWhere('category.status = :status', { status: options.status });
+    if (options.homepageVisible !== undefined) {
+      query.andWhere('category.isHomepageVisible = :homepageVisible', { homepageVisible: options.homepageVisible });
+    }
+    if (options.search?.trim()) {
+      query.andWhere(
+        '(category.name ILIKE :search OR category.slug ILIKE :search OR category.shortDescription ILIKE :search)',
+        { search: `%${options.search.trim()}%` },
+      );
+    }
+
+    const [items, total] = await query
+      .orderBy(`category.${sortBy}`, sortOrder)
+      .addOrderBy('category.id', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    const [totalCategories, publishedCategories, homepageCategories] = await Promise.all([
+      this.planRepo.count({ where: { deletedAt: IsNull() } }),
+      this.planRepo.count({ where: { deletedAt: IsNull(), status: PlanStatus.ACTIVE } }),
+      this.planRepo.count({ where: { deletedAt: IsNull(), status: PlanStatus.ACTIVE, isHomepageVisible: true } }),
+    ]);
+
     return {
-      items: plans.map((p) => this.serializePlan(p)),
+      items: items.map((category) => this.serializeCategory(category)),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
       stats: {
-        totalPlans: plans.length,
-        activePlans: activeCount,
-        inactivePlans: plans.length - activeCount,
+        totalCategories,
+        publishedCategories,
+        unpublishedCategories: totalCategories - publishedCategories,
+        homepageCategories,
       },
     };
   }
 
-  private validateAmountBounds(
-    minAmount: number,
-    maxAmount: number,
-    investmentAmount: number,
-  ) {
-    if (minAmount > maxAmount) {
-      throw new BadRequestException(
-        'Minimum amount cannot be greater than maximum amount',
-      );
-    }
-    if (investmentAmount < minAmount || investmentAmount > maxAmount) {
-      throw new BadRequestException(
-        'Default investment amount must fall between minimum and maximum amounts',
-      );
-    }
-  }
+  async create(actor: AuthenticatedUser, dto: CreateInvestmentPlanDto, meta: RequestMeta) {
+    this.validateAmountBounds(dto.minAmount, dto.maxAmount);
+    const slug = this.slugify(dto.slug || dto.name);
+    await this.assertUniqueSlug(slug);
 
-  async create(
-    actor: AuthenticatedUser,
-    dto: CreateInvestmentPlanDto,
-    meta: RequestMeta,
-  ) {
-    this.validateAmountBounds(dto.minAmount, dto.maxAmount, dto.investmentAmount);
-
-    const plan = this.planRepo.create({
+    const fullDescription = dto.fullDescription.trim();
+    const category = this.planRepo.create({
       name: dto.name.trim(),
-      investmentAmount: formatMoney(dto.investmentAmount),
+      slug,
+      categoryTier: dto.categoryTier,
+      shortDescription: dto.shortDescription.trim(),
+      fullDescription,
+      thumbnailImage: dto.thumbnailImage?.trim() || null,
+      bannerImage: dto.bannerImage?.trim() || null,
+      cashInRate: formatMoney(dto.cashInRate ?? 1),
+      cashOutRate: formatMoney(dto.cashOutRate ?? 0.5),
       minAmount: formatMoney(dto.minAmount),
       maxAmount: formatMoney(dto.maxAmount),
-      dailyCommissionRate: formatMoney(dto.dailyCommissionRate),
-      durationDays: dto.durationDays,
-      description: dto.description.trim(),
-      termsAndConditions: dto.termsAndConditions.trim(),
+      displayOrder: dto.displayOrder ?? 0,
+      isHomepageVisible: dto.isHomepageVisible ?? true,
       status: dto.status ?? PlanStatus.ACTIVE,
+      // Retained for legacy financial records that still reference this table.
+      investmentAmount: formatMoney(dto.minAmount),
+      dailyCommissionRate: formatMoney(dto.cashInRate ?? 1),
+      durationDays: 1,
+      description: fullDescription,
+      termsAndConditions: fullDescription,
       createdById: actor.id,
       updatedById: actor.id,
     });
 
-    const saved = await this.planRepo.save(plan);
-
+    const saved = await this.planRepo.save(category);
     await this.auditLogsService.record({
       actorUserId: actor.id,
-      action: 'INVESTMENT_PLAN_CREATED',
-      module: 'investment_plans',
-      description: `Created investment plan ${saved.name}`,
+      action: 'CATEGORY_CREATED',
+      module: 'categories',
+      description: `Created category ${saved.name}`,
       newValues: {
         id: saved.id,
         name: saved.name,
-        dailyCommissionRate: saved.dailyCommissionRate,
+        slug: saved.slug,
+        categoryTier: saved.categoryTier,
+        cashInRate: saved.cashInRate,
+        cashOutRate: saved.cashOutRate,
         status: saved.status,
+        isHomepageVisible: saved.isHomepageVisible,
       },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
-
-    return this.serializePlan(saved);
+    return this.serializeCategory(saved);
   }
 
-  async update(
-    actor: AuthenticatedUser,
-    id: number,
-    dto: UpdateInvestmentPlanDto,
-    meta: RequestMeta,
-  ) {
-    const plan = await this.planRepo.findOne({
-      where: { id, deletedAt: IsNull() },
-    });
-    if (!plan) {
-      throw new NotFoundException('Investment plan not found');
-    }
-
-    const nextMin = dto.minAmount ?? Number(plan.minAmount);
-    const nextMax = dto.maxAmount ?? Number(plan.maxAmount);
-    const nextDefault = dto.investmentAmount ?? Number(plan.investmentAmount);
-    this.validateAmountBounds(nextMin, nextMax, nextDefault);
+  async update(actor: AuthenticatedUser, id: number, dto: UpdateInvestmentPlanDto, meta: RequestMeta) {
+    const category = await this.planRepo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!category) throw new NotFoundException('Category not found');
 
     const oldValues = {
-      name: plan.name,
-      dailyCommissionRate: plan.dailyCommissionRate,
-      status: plan.status,
+      name: category.name,
+      slug: category.slug,
+      categoryTier: category.categoryTier,
+      cashInRate: category.cashInRate,
+      cashOutRate: category.cashOutRate,
+      minAmount: category.minAmount,
+      maxAmount: category.maxAmount,
+      status: category.status,
+      isHomepageVisible: category.isHomepageVisible,
     };
+    const nextMin = dto.minAmount ?? Number(category.minAmount);
+    const nextMax = dto.maxAmount ?? Number(category.maxAmount);
+    this.validateAmountBounds(nextMin, nextMax);
+    const nextSlug = dto.slug !== undefined
+      ? this.slugify(dto.slug)
+      : dto.name !== undefined
+        ? this.slugify(dto.name)
+        : category.slug;
+    await this.assertUniqueSlug(nextSlug, category.id);
 
-    if (dto.name !== undefined) plan.name = dto.name.trim();
-    if (dto.investmentAmount !== undefined)
-      plan.investmentAmount = formatMoney(dto.investmentAmount);
-    if (dto.minAmount !== undefined) plan.minAmount = formatMoney(dto.minAmount);
-    if (dto.maxAmount !== undefined) plan.maxAmount = formatMoney(dto.maxAmount);
-    if (dto.dailyCommissionRate !== undefined)
-      plan.dailyCommissionRate = formatMoney(dto.dailyCommissionRate);
-    if (dto.durationDays !== undefined) plan.durationDays = dto.durationDays;
-    if (dto.description !== undefined) plan.description = dto.description.trim();
-    if (dto.termsAndConditions !== undefined)
-      plan.termsAndConditions = dto.termsAndConditions.trim();
-    if (dto.status !== undefined) plan.status = dto.status;
+    if (dto.name !== undefined) category.name = dto.name.trim();
+    category.slug = nextSlug;
+    if (dto.shortDescription !== undefined) category.shortDescription = dto.shortDescription.trim();
+    if (dto.fullDescription !== undefined) {
+      category.fullDescription = dto.fullDescription.trim();
+      category.description = category.fullDescription;
+      category.termsAndConditions = category.fullDescription;
+    }
+    if (dto.thumbnailImage !== undefined) category.thumbnailImage = dto.thumbnailImage?.trim() || null;
+    if (dto.bannerImage !== undefined) category.bannerImage = dto.bannerImage?.trim() || null;
+    if (dto.cashInRate !== undefined) {
+      category.cashInRate = formatMoney(dto.cashInRate);
+      category.dailyCommissionRate = formatMoney(dto.cashInRate);
+    }
+    if (dto.cashOutRate !== undefined) category.cashOutRate = formatMoney(dto.cashOutRate);
+    if (dto.minAmount !== undefined) category.minAmount = formatMoney(dto.minAmount);
+    if (dto.maxAmount !== undefined) category.maxAmount = formatMoney(dto.maxAmount);
+    if (dto.displayOrder !== undefined) category.displayOrder = dto.displayOrder;
+    if (dto.status !== undefined) category.status = dto.status;
+    if (dto.isHomepageVisible !== undefined) category.isHomepageVisible = dto.isHomepageVisible;
+    category.updatedById = actor.id;
 
-    plan.updatedById = actor.id;
-    const saved = await this.planRepo.save(plan);
-
+    const saved = await this.planRepo.save(category);
     await this.auditLogsService.record({
       actorUserId: actor.id,
-      action: 'INVESTMENT_PLAN_UPDATED',
-      module: 'investment_plans',
-      description: `Updated investment plan #${saved.id} (${saved.name})`,
+      action: 'CATEGORY_UPDATED',
+      module: 'categories',
+      description: `Updated category #${saved.id} (${saved.name})`,
       oldValues,
       newValues: {
         name: saved.name,
-        dailyCommissionRate: saved.dailyCommissionRate,
+        slug: saved.slug,
+        cashInRate: saved.cashInRate,
+        cashOutRate: saved.cashOutRate,
+        minAmount: saved.minAmount,
+        maxAmount: saved.maxAmount,
         status: saved.status,
+        isHomepageVisible: saved.isHomepageVisible,
       },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
-
-    return this.serializePlan(saved);
+    return this.serializeCategory(saved);
   }
 
-  async updateStatus(
-    actor: AuthenticatedUser,
-    id: number,
-    status: PlanStatus,
-    meta: RequestMeta,
-  ) {
+  async updateStatus(actor: AuthenticatedUser, id: number, status: PlanStatus, meta: RequestMeta) {
     return this.update(actor, id, { status }, meta);
   }
 
-  async remove(
-    actor: AuthenticatedUser,
-    id: number,
-    meta: RequestMeta,
-  ): Promise<{ id: number; deleted: boolean }> {
-    const plan = await this.planRepo.findOne({
-      where: { id, deletedAt: IsNull() },
-    });
-    if (!plan) {
-      throw new NotFoundException('Investment plan not found');
-    }
-
-    plan.updatedById = actor.id;
-    plan.status = PlanStatus.INACTIVE;
-    await this.planRepo.save(plan);
-    await this.planRepo.softDelete(plan.id);
-
+  async remove(actor: AuthenticatedUser, id: number, meta: RequestMeta): Promise<{ id: number; deleted: boolean }> {
+    const category = await this.planRepo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!category) throw new NotFoundException('Category not found');
+    category.updatedById = actor.id;
+    category.status = PlanStatus.INACTIVE;
+    await this.planRepo.save(category);
+    await this.planRepo.softDelete(category.id);
     await this.auditLogsService.record({
       actorUserId: actor.id,
-      action: 'INVESTMENT_PLAN_DELETED',
-      module: 'investment_plans',
-      description: `Deleted investment plan #${plan.id} (${plan.name})`,
-      oldValues: { id: plan.id, name: plan.name },
+      action: 'CATEGORY_DELETED',
+      module: 'categories',
+      description: `Archived category #${category.id} (${category.name})`,
+      oldValues: { id: category.id, name: category.name, slug: category.slug },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
-
-    return { id: plan.id, deleted: true };
+    return { id: category.id, deleted: true };
   }
 }

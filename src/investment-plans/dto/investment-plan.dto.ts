@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNotEmpty,
@@ -12,118 +13,179 @@ import {
   Min,
 } from 'class-validator';
 import { PlanStatus } from '../../common/enums/investment.enum.js';
+import { CategoryTier } from '../../common/enums/category-tier.enum.js';
 
 export class CreateInvestmentPlanDto {
-  @ApiProperty({ example: 'Grow Plan' })
+  @ApiProperty({ example: 'Agent Banking' })
   @IsString()
   @IsNotEmpty()
   @MaxLength(150)
   name: string;
 
-  @ApiProperty({ example: 50000 })
+  @ApiPropertyOptional({ example: 'agent-banking' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(180)
+  slug?: string;
+
+  @ApiProperty({ enum: CategoryTier, example: CategoryTier.A })
+  @IsEnum(CategoryTier)
+  categoryTier: CategoryTier;
+
+  @ApiProperty({ example: 'Fast, reliable agent cash services.' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  shortDescription: string;
+
+  @ApiProperty({ example: 'Full service description for the category page.' })
+  @IsString()
+  @IsNotEmpty()
+  fullDescription: string;
+
+  @ApiPropertyOptional({ example: 'https://cdn.example.com/category.jpg' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  thumbnailImage?: string | null;
+
+  @ApiPropertyOptional({ example: 'https://cdn.example.com/category-banner.jpg' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  bannerImage?: string | null;
+
+  @ApiPropertyOptional({ example: 1, default: 1 })
+  @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(1)
-  investmentAmount: number;
+  @Min(0)
+  @Max(100)
+  cashInRate: number;
 
-  @ApiProperty({ example: 20000 })
+  @ApiPropertyOptional({ example: 0.5, default: 0.5 })
+  @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(1)
-  minAmount: number;
+  @Min(0)
+  @Max(100)
+  cashOutRate: number;
 
-  @ApiProperty({ example: 200000 })
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(1)
-  maxAmount: number;
-
-  @ApiProperty({ example: 1.7 })
+  @ApiProperty({ example: 100 })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
-  @Max(100)
-  dailyCommissionRate: number;
+  minAmount: number;
 
-  @ApiProperty({ example: 90 })
+  @ApiProperty({ example: 50000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  maxAmount: number;
+
+  @ApiPropertyOptional({ example: 0, default: 0 })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
-  durationDays: number;
-
-  @ApiProperty({ example: '90-day structured investment plan.' })
-  @IsString()
-  @IsNotEmpty()
-  description: string;
-
-  @ApiProperty({ example: 'Commissions start after admin approval.' })
-  @IsString()
-  @IsNotEmpty()
-  termsAndConditions: string;
+  @Min(0)
+  displayOrder?: number;
 
   @ApiPropertyOptional({ enum: PlanStatus, default: PlanStatus.ACTIVE })
   @IsOptional()
   @IsEnum(PlanStatus)
   status?: PlanStatus;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isHomepageVisible?: boolean;
 }
 
 export class UpdateInvestmentPlanDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
   @MaxLength(150)
   name?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(1)
-  investmentAmount?: number;
+  @IsString()
+  @MaxLength(180)
+  slug?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  shortDescription?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  fullDescription?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  thumbnailImage?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  bannerImage?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(1)
-  minAmount?: number;
+  @Min(0)
+  @Max(100)
+  cashInRate?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(1)
-  maxAmount?: number;
+  @Min(0)
+  @Max(100)
+  cashOutRate?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
-  @Max(100)
-  dailyCommissionRate?: number;
+  minAmount?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  maxAmount?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
-  durationDays?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  description?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  termsAndConditions?: string;
+  @Min(0)
+  displayOrder?: number;
 
   @ApiPropertyOptional({ enum: PlanStatus })
   @IsOptional()
   @IsEnum(PlanStatus)
   status?: PlanStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isHomepageVisible?: boolean;
 }
 
 export class UpdatePlanStatusDto {

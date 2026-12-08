@@ -136,10 +136,17 @@ export class AuthService {
       maxAge: this.accessTtlMs,
     });
 
-    res.cookie('refresh_token', refreshToken, {
+    // Clear the former API-only path cookie during migration to a root-scoped
+    // refresh cookie, which Proxy needs to renew sessions on page navigation.
+    res.clearCookie('refresh_token', {
       ...base,
       httpOnly: true,
       path: '/api/v1/auth',
+    });
+    res.cookie('refresh_token', refreshToken, {
+      ...base,
+      httpOnly: true,
+      path: '/',
       maxAge: this.refreshTtlMs,
     });
 
@@ -156,6 +163,11 @@ export class AuthService {
   clearAuthCookies(res: Response): void {
     const base = this.getBaseCookieOptions();
     res.clearCookie('access_token', { ...base, httpOnly: true, path: '/' });
+    res.clearCookie('refresh_token', {
+      ...base,
+      httpOnly: true,
+      path: '/',
+    });
     res.clearCookie('refresh_token', {
       ...base,
       httpOnly: true,

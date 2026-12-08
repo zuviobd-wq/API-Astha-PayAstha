@@ -48,9 +48,22 @@ export enum WithdrawalStatus {
 }
 
 export enum AgentTransactionStatus {
+  PENDING = 'PENDING',
   COMPLETED = 'COMPLETED',
   FAILED = 'FAILED',
   REVERSED = 'REVERSED',
+}
+
+export enum AgentTransactionType {
+  SEND_MONEY = 'SEND_MONEY',
+  CASH_OUT = 'CASH_OUT',
+}
+
+export enum AgentPayoutMethod {
+  BKASH = 'BKASH',
+  NAGAD = 'NAGAD',
+  ROCKET = 'ROCKET',
+  BANK_TRANSFER = 'BANK_TRANSFER',
 }
 
 export enum MfsChannelCode {

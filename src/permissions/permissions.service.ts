@@ -166,7 +166,7 @@ export class PermissionsService {
 
     if (targetRoleName !== RoleName.EMPLOYEE) {
       throw new ForbiddenException(
-        'Only ADMIN can assign permissions to ADMIN or AGENT accounts',
+        'Only ADMIN can assign permissions to ADMIN, AGENT, or STAR accounts',
       );
     }
 

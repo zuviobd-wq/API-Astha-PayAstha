@@ -9,6 +9,7 @@ import { Decimal } from 'decimal.js';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import {
   CommissionModelType,
   CommissionStatus,
@@ -19,6 +20,7 @@ import {
   MfsTransactionStatus,
   MfsTransactionType,
   MfsVerificationStatus,
+  PlanStatus,
   WithdrawalStatus,
 } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
@@ -38,6 +40,8 @@ import type {
   VerifyMfsTransactionDto,
 } from './dto/mfs-commission.dto.js';
 import { MfsCommissionSetting } from './entities/mfs-commission-setting.entity.js';
+import { AgentBalance } from './entities/agent-balance.entity.js';
+import { AgentBalanceLedger, type AgentBalanceEntryType } from './entities/agent-balance-ledger.entity.js';
 import { MfsTransaction } from './entities/mfs-transaction.entity.js';
 import { PaymentChannel } from './entities/payment-channel.entity.js';
 import { TransactionCommission } from './entities/transaction-commission.entity.js';
@@ -89,6 +93,68 @@ export class MfsCommissionsService {
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
   ) {}
+
+  private async lockAgentBalance(manager: import('typeorm').EntityManager, agentId: number) {
+    const repo = manager.getRepository(AgentBalance);
+    let balance = await repo.createQueryBuilder('balance')
+      .setLock('pessimistic_write')
+      .where('balance.agentId = :agentId', { agentId })
+      .getOne();
+    if (!balance) {
+      balance = await repo.save(repo.create({
+        agentId,
+        balance: '0.00',
+        reservedBalance: '0.00',
+      }));
+    }
+    return balance;
+  }
+
+  private async applyBalanceChange(
+    manager: import('typeorm').EntityManager,
+    tx: MfsTransaction,
+    entryType: AgentBalanceEntryType,
+    balanceDelta: Decimal,
+    reservedDelta: Decimal,
+    description: string,
+  ) {
+    const account = await this.lockAgentBalance(manager, tx.agentId);
+    const balanceBefore = toDecimal(account.balance);
+    const reservedBefore = toDecimal(account.reservedBalance);
+    const balanceAfter = balanceBefore.plus(balanceDelta);
+    const reservedAfter = reservedBefore.plus(reservedDelta);
+    if (balanceAfter.lt(0) || reservedAfter.lt(0)) {
+      throw new ConflictException('Agent balance changed and cannot cover this transaction');
+    }
+
+    account.balance = formatMoney(balanceAfter);
+    account.reservedBalance = formatMoney(reservedAfter);
+    await manager.getRepository(AgentBalance).save(account);
+
+    const ledgerRepo = manager.getRepository(AgentBalanceLedger);
+    await ledgerRepo.save(ledgerRepo.create({
+      agentId: tx.agentId,
+      mfsTransactionId: tx.id,
+      entryType,
+      amount: formatMoney(toDecimal(tx.amount)),
+      balanceBefore: formatMoney(balanceBefore),
+      balanceAfter: formatMoney(balanceAfter),
+      reservedBefore: formatMoney(reservedBefore),
+      reservedAfter: formatMoney(reservedAfter),
+      description,
+    }));
+    return account;
+  }
+
+  async getAgentBalance(agentId: number) {
+    const account = await this.dataSource.getRepository(AgentBalance).findOne({ where: { agentId } });
+    return {
+      balance: account?.balance ?? '0.00',
+      reservedBalance: account?.reservedBalance ?? '0.00',
+      totalBalance: formatMoney(toDecimal(account?.balance ?? 0).plus(toDecimal(account?.reservedBalance ?? 0))),
+      updatedAt: account?.updatedAt ?? null,
+    };
+  }
 
   async listPaymentChannels(onlyActive = false) {
     return this.channelRepo.find({
@@ -301,6 +367,9 @@ export class MfsCommissionsService {
         where: { idempotencyKey: dto.idempotencyKey },
       });
       if (existingByIdem) {
+        if (existingByIdem.agentId !== actor.id) {
+          throw new ConflictException('Idempotency key is already in use');
+        }
         return existingByIdem;
       }
     }
@@ -326,7 +395,9 @@ export class MfsCommissionsService {
 
     const requestAmount = toDecimal(dto.amount);
 
-    const saved = await this.dataSource.transaction(async (manager) => {
+    let saved: MfsTransaction;
+    try {
+      saved = await this.dataSource.transaction(async (manager) => {
       // Lock agent's user row to enforce atomic concurrent daily limit checks
       await manager
         .getRepository(User)
@@ -346,11 +417,26 @@ export class MfsCommissionsService {
         );
       }
 
-      const minAmt = toDecimal(setting.minTransactionAmount);
-      const maxAmt = toDecimal(setting.maxTransactionAmount);
+      const category = await manager.getRepository(InvestmentPlan).findOne({
+        where: { id: dto.categoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+      });
+      if (!category) throw new BadRequestException('Selected category is not published');
+
+      const minAmt = toDecimal(category.minAmount);
+      const maxAmt = toDecimal(category.maxAmount);
       if (requestAmount.lt(minAmt) || requestAmount.gt(maxAmt)) {
         throw new BadRequestException(
-          `Transaction amount must be between ৳${formatMoney(minAmt)} and ৳${formatMoney(maxAmt)}`,
+          `Transaction amount for ${category.name} must be between ৳${formatMoney(minAmt)} and ৳${formatMoney(maxAmt)}`,
+        );
+      }
+
+      const balanceAccount = await this.lockAgentBalance(manager, actor.id);
+      if (
+        dto.transactionType === MfsTransactionType.CASH_OUT &&
+        requestAmount.gt(toDecimal(balanceAccount.balance))
+      ) {
+        throw new BadRequestException(
+          `Insufficient available balance. Available: ৳${formatMoney(balanceAccount.balance)}`,
         );
       }
 
@@ -406,17 +492,18 @@ export class MfsCommissionsService {
 
       const rate =
         dto.transactionType === MfsTransactionType.CASH_IN
-          ? setting.cashInRate
-          : setting.cashOutRate;
+          ? category.cashInRate
+          : category.cashOutRate;
 
       const estimatedCommission = calculateDailyCommission(requestAmount, rate);
       const txCode = `MFS-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
       const txRepo = manager.getRepository(MfsTransaction);
-      return txRepo.save(
+      const savedTransaction = await txRepo.save(
         txRepo.create({
           transactionCode: txCode,
           agentId: actor.id,
+          categoryId: category.id,
           paymentChannelId: channel.id,
           channelCode: channel.code,
           transactionType: dto.transactionType,
@@ -433,7 +520,36 @@ export class MfsCommissionsService {
           idempotencyKey: dto.idempotencyKey ?? null,
         }),
       );
-    });
+
+      if (dto.transactionType === MfsTransactionType.CASH_OUT) {
+        await this.applyBalanceChange(
+          manager,
+          savedTransaction,
+          'CASH_OUT_RESERVED',
+          requestAmount.negated(),
+          requestAmount,
+          `Reserved cash-out amount for ${savedTransaction.transactionCode}`,
+        );
+      }
+        return savedTransaction;
+      });
+    } catch (error) {
+      const databaseError = error as { code?: string; constraint?: string };
+      if (databaseError.code === '23505') {
+        if (databaseError.constraint?.includes('external_reference')) {
+          throw new ConflictException('Duplicate external transaction reference ID');
+        }
+        if (databaseError.constraint?.includes('idempotency')) {
+          const existing = dto.idempotencyKey
+            ? await this.txRepo.findOne({ where: { idempotencyKey: dto.idempotencyKey } })
+            : null;
+          if (existing?.agentId === actor.id) return existing;
+          throw new ConflictException('Idempotency key is already in use');
+        }
+        throw new ConflictException('Duplicate transaction detected');
+      }
+      throw error;
+    }
 
     await this.auditLogsService.record({
       actorUserId: actor.id,
@@ -490,15 +606,16 @@ export class MfsCommissionsService {
         );
       }
 
-      const settingRepo = manager.getRepository(MfsCommissionSetting);
-      const setting =
-        (await settingRepo.findOne({ where: { agentId: tx.agentId } })) ??
-        (await settingRepo.findOne({ where: { agentId: IsNull() } }));
+      if (
+        tx.status !== MfsTransactionStatus.PENDING &&
+        tx.status !== MfsTransactionStatus.PROCESSING
+      ) {
+        throw new ConflictException(`Cannot complete transaction in ${tx.status} status`);
+      }
 
-      const rate =
-        tx.transactionType === MfsTransactionType.CASH_IN
-          ? (setting?.cashInRate ?? tx.commissionRate)
-          : (setting?.cashOutRate ?? tx.commissionRate);
+      // Rate is snapshotted when the agent submits the transaction. Admin changes
+      // to a category apply to future transactions only.
+      const rate = tx.commissionRate;
 
       // Always calculate commission on backend from verified transaction amount
       const commissionAmount = calculateDailyCommission(tx.amount, rate);
@@ -512,6 +629,28 @@ export class MfsCommissionsService {
       tx.verifiedById = actor.id;
       tx.verifiedAt = new Date();
       const savedTx = await txRepo.save(tx);
+
+      if (savedTx.categoryId !== null) {
+        if (savedTx.transactionType === MfsTransactionType.CASH_IN) {
+          await this.applyBalanceChange(
+            manager,
+            savedTx,
+            'CASH_IN_CREDIT',
+            toDecimal(savedTx.amount),
+            new Decimal(0),
+            `Cash-in credited to agent balance for ${savedTx.transactionCode}`,
+          );
+        } else {
+          await this.applyBalanceChange(
+            manager,
+            savedTx,
+            'CASH_OUT_SETTLEMENT',
+            new Decimal(0),
+            toDecimal(savedTx.amount).negated(),
+            `Cash-out settled from reserved balance for ${savedTx.transactionCode}`,
+          );
+        }
+      }
 
       const verRepo = manager.getRepository(TransactionVerification);
       await verRepo.save(
@@ -622,6 +761,27 @@ export class MfsCommissionsService {
       }
 
       const wasCommissionGenerated = tx.commissionGenerated;
+      const wasCompleted = tx.status === MfsTransactionStatus.COMPLETED && wasCommissionGenerated;
+      const isTerminal = [
+        MfsTransactionStatus.FAILED,
+        MfsTransactionStatus.REJECTED,
+        MfsTransactionStatus.REVERSED,
+        MfsTransactionStatus.REFUNDED,
+      ].includes(tx.status);
+      if (isTerminal) {
+        throw new ConflictException(`Transaction is already ${tx.status}`);
+      }
+      const isReversal =
+        dto.status === MfsTransactionStatus.REVERSED ||
+        dto.status === MfsTransactionStatus.REFUNDED;
+      if (wasCompleted !== isReversal) {
+        throw new BadRequestException(
+          wasCompleted
+            ? 'A completed transaction can only be reversed or refunded'
+            : 'Only a completed transaction can be reversed or refunded',
+        );
+      }
+
       tx.status = dto.status;
 
       if (
@@ -641,6 +801,37 @@ export class MfsCommissionsService {
       }
 
       const savedTx = await txRepo.save(tx);
+
+      if (savedTx.categoryId !== null) {
+        const amount = toDecimal(savedTx.amount);
+        if (wasCompleted) {
+          await this.applyBalanceChange(
+            manager,
+            savedTx,
+            savedTx.transactionType === MfsTransactionType.CASH_IN
+              ? 'CASH_IN_REVERSAL'
+              : 'CASH_OUT_REVERSAL',
+            savedTx.transactionType === MfsTransactionType.CASH_IN
+              ? amount.negated()
+              : amount,
+            new Decimal(0),
+            `Reversed completed ${savedTx.transactionType.toLowerCase()} for ${savedTx.transactionCode}`,
+          );
+        } else if (
+          savedTx.transactionType === MfsTransactionType.CASH_OUT &&
+          (dto.status === MfsTransactionStatus.FAILED ||
+            dto.status === MfsTransactionStatus.REJECTED)
+        ) {
+          await this.applyBalanceChange(
+            manager,
+            savedTx,
+            'CASH_OUT_RELEASE',
+            amount,
+            amount.negated(),
+            `Released rejected cash-out reservation for ${savedTx.transactionCode}`,
+          );
+        }
+      }
 
       if (wasCommissionGenerated) {
         const commRepo = manager.getRepository(TransactionCommission);
@@ -707,7 +898,7 @@ export class MfsCommissionsService {
     const todayStr = getDhakaDateString(now);
     const monthPrefix = todayStr.slice(0, 7);
 
-    const [limitStatus, commissions, transactions, latestLedger, withdrawals] =
+    const [limitStatus, commissions, transactions, latestLedger, withdrawals, agentBalance] =
       await Promise.all([
         this.getAgentDailyLimitStatus(agentId, now),
         this.txCommRepo.find({ where: { agentId } }),
@@ -725,6 +916,7 @@ export class MfsCommissionsService {
             commissionModel: CommissionModelType.TRANSACTION,
           },
         }),
+        this.getAgentBalance(agentId),
       ]);
 
     const todayCompletedTx = transactions.filter(
@@ -798,12 +990,14 @@ export class MfsCommissionsService {
       availableCommissionBalance: formatMoney(availableCommissionBalance),
       pendingCommission: formatMoney(pendingCommission),
       withdrawnCommission: formatMoney(withdrawnCommission),
+      agentBalance,
       limitStatus,
     };
   }
 
   async listTransactions(options: {
     agentId?: number;
+    categoryId?: number;
     channelCode?: MfsChannelCode;
     transactionType?: MfsTransactionType;
     status?: MfsTransactionStatus;
@@ -820,12 +1014,16 @@ export class MfsCommissionsService {
       .leftJoin('tx.agent', 'agent')
       .addSelect(['agent.id', 'agent.fullName', 'agent.email'])
       .leftJoinAndSelect('tx.paymentChannel', 'channel')
+      .leftJoinAndSelect('tx.category', 'category')
       .orderBy('tx.createdAt', 'DESC')
       .skip((page - 1) * limit)
       .take(limit);
 
     if (options.agentId) {
       qb.andWhere('tx.agentId = :agentId', { agentId: options.agentId });
+    }
+    if (options.categoryId) {
+      qb.andWhere('tx.categoryId = :categoryId', { categoryId: options.categoryId });
     }
     if (options.channelCode) {
       qb.andWhere('tx.channelCode = :channelCode', {

@@ -21,6 +21,12 @@ import {
 } from '../../common/enums/investment.enum.js';
 
 export class CreateMfsTransactionDto {
+  @ApiProperty({ example: 4, description: 'Published service category ID' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  categoryId: number;
+
   @ApiProperty({ enum: MfsChannelCode, example: MfsChannelCode.BKASH })
   @IsEnum(MfsChannelCode)
   channelCode: MfsChannelCode;
@@ -180,6 +186,7 @@ export class UpsertMfsCommissionSettingDto {
   @IsString()
   notes?: string;
 }
+
 
 export class UpdatePaymentChannelDto {
   @ApiPropertyOptional({ example: 'bKash Merchant' })

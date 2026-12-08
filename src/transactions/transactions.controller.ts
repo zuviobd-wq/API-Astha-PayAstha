@@ -2,6 +2,9 @@ import {
   Body,
   Controller,
   Get,
+  Param,
+  ParseIntPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -26,7 +29,7 @@ import {
   extractClientIp,
   extractUserAgent,
 } from '../common/utils/request-metadata.util.js';
-import { CreateAgentTransactionDto } from './dto/transaction.dto.js';
+import { CompleteAgentTransactionDto, CreateAgentTransactionDto, RejectAgentTransactionDto } from './dto/transaction.dto.js';
 import { TransactionsService } from './transactions.service.js';
 
 @ApiTags('Transactions & Daily Limits')
@@ -64,7 +67,7 @@ export class TransactionsController {
     });
     return {
       success: true,
-      message: 'Transaction completed successfully',
+      message: 'Transaction request submitted and is pending admin processing',
       data,
     };
   }
@@ -107,5 +110,39 @@ export class TransactionsController {
       message: 'All transactions retrieved successfully',
       data,
     };
+  }
+
+  @Patch('admin/transactions/:id/complete')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Mark a pending agent payout as paid after sending funds' })
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('transactions.manage')
+  async completeAdmin(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CompleteAgentTransactionDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.transactionsService.completeAdmin(id, admin, dto, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Payout marked as completed', data };
+  }
+
+  @Patch('admin/transactions/:id/reject')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Reject a pending agent payout request' })
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('transactions.manage')
+  async rejectAdmin(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RejectAgentTransactionDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.transactionsService.rejectAdmin(id, admin, dto, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Payout request rejected', data };
   }
 }

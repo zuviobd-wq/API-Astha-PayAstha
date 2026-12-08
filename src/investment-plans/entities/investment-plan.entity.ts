@@ -10,16 +10,49 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { PlanStatus } from '../../common/enums/investment.enum.js';
+import { CategoryTier } from '../../common/enums/category-tier.enum.js';
 import { User } from '../../users/entities/user.entity.js';
 
 @Entity('investment_plans')
 @Index('IDX_INVESTMENT_PLANS_STATUS', ['status'])
+@Index('UQ_INVESTMENT_PLANS_SLUG', ['slug'], { unique: true })
+@Index('IDX_INVESTMENT_PLANS_HOME_ORDER', ['status', 'isHomepageVisible', 'displayOrder'])
 export class InvestmentPlan {
   @PrimaryGeneratedColumn('increment')
   id: number;
 
   @Column({ type: 'varchar', length: 150 })
   name: string;
+
+  @Column({ type: 'varchar', length: 180, default: '' })
+  slug: string;
+
+  @Column({ name: 'category_tier', type: 'varchar', length: 1, default: CategoryTier.A })
+  categoryTier: CategoryTier;
+
+  @Column({ name: 'short_description', type: 'text', default: '' })
+  shortDescription: string;
+
+  @Column({ name: 'full_description', type: 'text', default: '' })
+  fullDescription: string;
+
+  @Column({ name: 'thumbnail_image', type: 'varchar', length: 500, nullable: true })
+  thumbnailImage: string | null;
+
+  @Column({ name: 'banner_image', type: 'varchar', length: 500, nullable: true })
+  bannerImage: string | null;
+
+  @Column({ name: 'cash_in_rate', type: 'numeric', precision: 5, scale: 2, default: '1.00' })
+  cashInRate: string;
+
+  @Column({ name: 'cash_out_rate', type: 'numeric', precision: 5, scale: 2, default: '0.50' })
+  cashOutRate: string;
+
+  @Column({ name: 'display_order', type: 'integer', default: 0 })
+  displayOrder: number;
+
+  @Column({ name: 'is_homepage_visible', type: 'boolean', default: true })
+  isHomepageVisible: boolean;
 
   @Column({
     name: 'investment_amount',

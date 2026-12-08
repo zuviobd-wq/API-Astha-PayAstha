@@ -25,7 +25,8 @@
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert",
     "migration:show": "npm run typeorm -- migration:show",
-    "seed:admin": "node --loader ts-node/esm src/database/seeds/seed-admin.ts"
+    "seed:admin": "node --loader ts-node/esm src/database/seeds/seed-admin.ts",
+    "seed:agent-walkthrough": "node --loader ts-node/esm src/database/seeds/seed-agent-walkthrough.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
