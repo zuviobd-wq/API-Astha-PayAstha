@@ -112,14 +112,15 @@ export class AuthService {
   private getBaseCookieOptions(): CookieOptions {
     const isProd = this.configService.get<string>('NODE_ENV') === 'production';
     const secureEnv = this.configService.get<string>('COOKIE_SECURE');
-    const secure = secureEnv !== undefined ? secureEnv === 'true' : isProd;
+    const secure = isProd || secureEnv === 'true';
     const sameSiteRaw = this.configService
       .get<string>('COOKIE_SAMESITE', 'lax')
       .toLowerCase();
-    const sameSite: CookieOptions['sameSite'] =
-      sameSiteRaw === 'strict' ||
-      sameSiteRaw === 'none' ||
-      sameSiteRaw === 'lax'
+    const sameSite: CookieOptions['sameSite'] = isProd
+      ? 'none'
+      : sameSiteRaw === 'strict' ||
+          sameSiteRaw === 'none' ||
+          sameSiteRaw === 'lax'
         ? sameSiteRaw
         : 'lax';
     const domain = this.configService.get<string>('COOKIE_DOMAIN') || undefined;

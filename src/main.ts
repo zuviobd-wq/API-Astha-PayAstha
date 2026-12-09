@@ -40,7 +40,7 @@ async function bootstrap() {
   );
   app.use(cookieParser());
 
-  const corsOrigins = configService
+  const configuredCorsOrigins = configService
     .get<string>(
       'CORS_ORIGINS',
       'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001',
@@ -48,10 +48,14 @@ async function bootstrap() {
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
+  const corsOrigins = new Set([
+    ...configuredCorsOrigins,
+    'https://sky-payment-company.vercel.app',
+  ]);
 
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || corsOrigins.includes(origin)) {
+      if (!origin || corsOrigins.has(origin)) {
         callback(null, true);
         return;
       }
