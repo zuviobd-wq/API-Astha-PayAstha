@@ -32,7 +32,13 @@ export class CsrfGuard implements CanActivate {
       .split(',')
       .map((o) => o.trim())
       .filter(Boolean);
-    allowedOrigins.push('https://sky-payment-company.vercel.app');
+    allowedOrigins.push(
+      'https://sky-payment-company.vercel.app',
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      'http://localhost:3001',
+      'http://127.0.0.1:3001',
+    );
 
     const origin = request.headers.origin;
     if (origin && allowedOrigins.length > 0 && !allowedOrigins.includes(origin)) {
