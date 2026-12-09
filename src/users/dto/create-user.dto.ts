@@ -6,6 +6,7 @@ import {
   IsEnum,
   IsNotEmpty,
   IsOptional,
+  IsInt,
   IsString,
   Matches,
   MaxLength,
@@ -77,6 +78,12 @@ export class CreateUserDto {
   @ValidateIf((dto: CreateUserDto) => dto.role === RoleName.AGENT || dto.role === RoleName.STAR)
   @IsEnum(AgentCategory)
   agentCategory?: AgentCategory;
+
+  @ApiPropertyOptional({ description: 'Configured service category selected for the new agent' })
+  @ValidateIf((dto: CreateUserDto) => dto.role === RoleName.AGENT || dto.role === RoleName.STAR)
+  @Type(() => Number)
+  @IsInt()
+  categoryId?: number;
 
   @ApiProperty({ enum: RoleName, example: RoleName.EMPLOYEE })
   @IsEnum(RoleName)

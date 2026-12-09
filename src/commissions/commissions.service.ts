@@ -23,7 +23,6 @@ import {
 } from '../common/utils/decimal.util.js';
 import { Investment } from '../investments/entities/investment.entity.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
-import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import { User } from '../users/entities/user.entity.js';
 import { Withdrawal } from '../withdrawals/entities/withdrawal.entity.js';
@@ -72,10 +71,6 @@ export class CommissionsService {
       .andWhere('(inv.expiresAt IS NULL OR inv.expiresAt > :now)', { now })
       .getMany();
 
-    const activeAPlan = await this.dataSource.getRepository(InvestmentPlan).findOne({
-      where: { categoryTier: CategoryTier.A, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
-      order: { displayOrder: 'ASC', id: 'ASC' },
-    });
     const categoryAAgents = await this.userRepo.find({
       where: { agentCategory: AgentCategory.A, status: UserStatus.ACTIVE },
       relations: { role: true },
@@ -175,11 +170,12 @@ export class CommissionsService {
         });
         if (existing) return false;
 
-        const balance = await manager.getRepository(AgentBalance).findOne({ where: { agentId: agent.id } });
-        const deposit = toDecimal(balance?.balance ?? 0);
-        if (!activeAPlan || deposit.lte(0)) return false;
+        if (!agent.securityDepositApprovedAt) return false;
+        const deposit = toDecimal(agent.securityDepositAmount ?? 0);
+        const category = agent.agentCategoryId ? await manager.getRepository(InvestmentPlan).findOne({ where: { id: agent.agentCategoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } }) : null;
+        if (!category || category.categoryTier !== CategoryTier.A || deposit.lte(0)) return false;
 
-        const rate = activeAPlan.dailyCommissionRate;
+        const rate = category.dailyCommissionRate;
         const commissionAmount = calculateDailyCommission(deposit, rate);
         const savedCommission = await commRepo.save(commRepo.create({
           agentId: agent.id,
@@ -230,8 +226,6 @@ export class CommissionsService {
       commissions,
       withdrawals,
       agent,
-      agentBalance,
-      activeAPlan,
     ] = await Promise.all([
       this.investmentRepo.find({
         where: { agentId, status: InvestmentStatus.APPROVED },
@@ -253,19 +247,15 @@ export class CommissionsService {
         where: { agentId, commissionModel: CommissionModelType.FIXED },
       }),
       this.userRepo.findOne({ where: { id: agentId } }),
-      this.dataSource.getRepository(AgentBalance).findOne({ where: { agentId } }),
-      this.dataSource.getRepository(InvestmentPlan).findOne({
-        where: { categoryTier: CategoryTier.A, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
-        order: { displayOrder: 'ASC', id: 'ASC' },
-      }),
     ]);
+    const agentCategory = agent?.agentCategoryId ? await this.dataSource.getRepository(InvestmentPlan).findOne({ where: { id: agent.agentCategoryId, deletedAt: IsNull() } }) : null;
 
     const totalInvestment = approvedInvestments.reduce(
       (sum, inv) => sum.plus(toDecimal(inv.amount)),
       new Decimal(0),
     );
     const securityDeposit = agent?.agentCategory === AgentCategory.A
-      ? toDecimal(agentBalance?.balance ?? 0)
+      ? toDecimal(agent.securityDepositAmount ?? 0)
       : totalInvestment;
 
     const todaysCommission = commissions
@@ -293,7 +283,7 @@ export class CommissionsService {
       : new Decimal(0);
 
     const activeRate = agent?.agentCategory === AgentCategory.A
-      ? activeAPlan?.dailyCommissionRate ?? '0.00'
+      ? agentCategory?.dailyCommissionRate ?? '0.00'
       : latestSetting?.dailyCommissionRate ?? approvedInvestments[0]?.dailyCommissionRate ?? '0.00';
 
     return {

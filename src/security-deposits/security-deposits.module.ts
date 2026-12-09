@@ -1,0 +1,13 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
+import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
+import { User } from '../users/entities/user.entity.js';
+import { AgentNotification } from '../mfs-commissions/entities/agent-notification.entity.js';
+import { SecurityDepositPayment } from './entities/security-deposit-payment.entity.js';
+import { SecurityDepositsController } from './security-deposits.controller.js';
+import { SecurityDepositsService } from './security-deposits.service.js';
+
+@Module({ imports: [TypeOrmModule.forFeature([SecurityDepositPayment, InvestmentPlan, PaymentMethod, User, AgentNotification]), AuditLogsModule], controllers: [SecurityDepositsController], providers: [SecurityDepositsService], exports: [SecurityDepositsService] })
+export class SecurityDepositsModule {}

@@ -24,6 +24,7 @@ import { PermissionsService } from '../src/permissions/permissions.service.js';
 import { Role } from '../src/roles/entities/role.entity.js';
 import { SessionsService } from '../src/sessions/sessions.service.js';
 import { User } from '../src/users/entities/user.entity.js';
+import { InvestmentPlan } from '../src/investment-plans/entities/investment-plan.entity.js';
 
 describe('Auth & RBAC HTTP Integration', () => {
   let app: INestApplication;
@@ -92,6 +93,7 @@ describe('Auth & RBAC HTTP Integration', () => {
             update: vi.fn(),
           },
         },
+        { provide: getRepositoryToken(InvestmentPlan), useValue: { findOne: vi.fn() } },
         {
           provide: getRepositoryToken(Role),
           useValue: { findOne: vi.fn() },

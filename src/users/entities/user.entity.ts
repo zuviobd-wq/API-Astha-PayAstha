@@ -45,6 +45,15 @@ export class User {
   @Column({ name: 'agent_category', type: 'varchar', length: 1, nullable: true })
   agentCategory: AgentCategory | null;
 
+  @Column({ name: 'agent_category_id', type: 'integer', nullable: true })
+  agentCategoryId: number | null;
+
+  @Column({ name: 'security_deposit_amount', type: 'numeric', precision: 14, scale: 2, nullable: true })
+  securityDepositAmount: string | null;
+
+  @Column({ name: 'security_deposit_approved_at', type: 'timestamptz', nullable: true })
+  securityDepositApprovedAt: Date | null;
+
   @Column({ type: 'text', nullable: true })
   address: string | null;
 

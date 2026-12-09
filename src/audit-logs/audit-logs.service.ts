@@ -1,7 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { AuditLog } from './entities/audit-log.entity.js';
+import { AdminActivityRead } from './entities/admin-activity-read.entity.js';
 
 export interface RecordAuditLogInput {
   actorUserId?: number | null;
@@ -48,6 +50,8 @@ export class AuditLogsService {
   constructor(
     @InjectRepository(AuditLog)
     private readonly auditLogRepo: Repository<AuditLog>,
+    @InjectRepository(AdminActivityRead)
+    private readonly adminActivityReadRepo: Repository<AdminActivityRead>,
   ) {}
 
   async record(input: RecordAuditLogInput): Promise<AuditLog> {
@@ -112,5 +116,48 @@ export class AuditLogsService {
         totalPages: Math.ceil(total / limit),
       },
     };
+  }
+
+  async findAgentActivity(adminId: number, options?: { page?: number; limit?: number }) {
+    const page = Math.max(1, Math.trunc(options?.page ?? 1));
+    const limit = Math.min(100, Math.max(1, Math.trunc(options?.limit ?? 20)));
+    const qb = this.auditLogRepo.createQueryBuilder('log')
+      .leftJoin('log.actorUser', 'actor')
+      .leftJoin('actor.role', 'role')
+      .addSelect(['actor.id', 'actor.fullName', 'actor.email'])
+      .where('role.name IN (:...agentRoles)', { agentRoles: ['AGENT', 'STAR'] })
+      .orderBy('log.createdAt', 'DESC')
+      .addOrderBy('log.id', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
+    const [logs, total] = await qb.getManyAndCount();
+    const logIds = logs.map((log) => log.id);
+    const reads = logIds.length
+      ? await this.adminActivityReadRepo.find({ where: { adminId, auditLogId: In(logIds) } })
+      : [];
+    const readIds = new Set(reads.map((read) => read.auditLogId));
+    const unreadCount = await this.auditLogRepo.createQueryBuilder('log')
+      .innerJoin('log.actorUser', 'actor')
+      .innerJoin('actor.role', 'role')
+      .leftJoin(AdminActivityRead, 'activityRead', 'activityRead.auditLogId = log.id AND activityRead.adminId = :adminId', { adminId })
+      .where('role.name IN (:...agentRoles)', { agentRoles: ['AGENT', 'STAR'] })
+      .andWhere('activityRead.id IS NULL')
+      .getCount();
+
+    return {
+      items: logs.map((log) => ({ ...log, isRead: readIds.has(log.id) })),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+      unreadCount,
+    };
+  }
+
+  async markAgentActivityRead(admin: AuthenticatedUser, auditLogId: number) {
+    const log = await this.auditLogRepo.findOne({ where: { id: auditLogId }, relations: ['actorUser', 'actorUser.role'] });
+    if (!log) throw new NotFoundException('Agent activity not found');
+    if (!['AGENT', 'STAR'].includes(log.actorUser?.role?.name ?? '')) {
+      throw new ForbiddenException('This activity was not performed by an agent');
+    }
+    await this.adminActivityReadRepo.upsert({ adminId: admin.id, auditLogId }, ['adminId', 'auditLogId']);
+    return { auditLogId, isRead: true };
   }
 }

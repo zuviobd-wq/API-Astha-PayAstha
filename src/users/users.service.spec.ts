@@ -158,7 +158,7 @@ describe('UsersService', () => {
     expect(profile.metadata.lastLoginIp).toBe('10.0.0.2');
   });
 
-  it('updates an agent category and returns it in the profile', async () => {
+  it('requires a concrete category ID when changing an agent tier', async () => {
     const admin: AuthenticatedUser = {
       id: 1,
       email: 'admin@sky.com',
@@ -196,16 +196,10 @@ describe('UsersService', () => {
     mockUserRepo.findOne.mockResolvedValue(agent);
     mockUserRepo.save.mockResolvedValue(agent);
 
-    const profile = await service.updateUser(admin, agent.id, { agentCategory: AgentCategory.A }, {
+    await expect(service.updateUser(admin, agent.id, { agentCategory: AgentCategory.A }, {
       ipAddress: '127.0.0.1',
       userAgent: 'Vitest',
-    });
-
-    expect(agent.agentCategory).toBe(AgentCategory.A);
-    expect(profile.agentCategory).toBe(AgentCategory.A);
-    expect(mockAuditLogsService.record).toHaveBeenCalledWith(expect.objectContaining({
-      oldValues: expect.objectContaining({ agentCategory: AgentCategory.B }),
-      newValues: expect.objectContaining({ agentCategory: AgentCategory.A }),
-    }));
+    })).rejects.toThrow(BadRequestException);
+    expect(agent.agentCategory).toBe(AgentCategory.B);
   });
 });

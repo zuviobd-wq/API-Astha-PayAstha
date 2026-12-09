@@ -4,9 +4,10 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { InvestmentPlan } from './entities/investment-plan.entity.js';
 import { InvestmentPlansController } from './investment-plans.controller.js';
 import { InvestmentPlansService } from './investment-plans.service.js';
+import { User } from '../users/entities/user.entity.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([InvestmentPlan]), AuditLogsModule],
+  imports: [TypeOrmModule.forFeature([InvestmentPlan, User]), AuditLogsModule],
   controllers: [InvestmentPlansController],
   providers: [InvestmentPlansService],
   exports: [InvestmentPlansService],

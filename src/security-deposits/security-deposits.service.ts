@@ -1,0 +1,118 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { PlanStatus } from '../common/enums/investment.enum.js';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
+import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
+import { User } from '../users/entities/user.entity.js';
+import { AgentNotification } from '../mfs-commissions/entities/agent-notification.entity.js';
+import type { CreateSecurityDepositPaymentDto } from './dto/security-deposit.dto.js';
+import { SecurityDepositPayment, SecurityDepositStatus } from './entities/security-deposit-payment.entity.js';
+
+@Injectable()
+export class SecurityDepositsService {
+  constructor(
+    @InjectRepository(SecurityDepositPayment) private readonly payments: Repository<SecurityDepositPayment>,
+    @InjectRepository(InvestmentPlan) private readonly plans: Repository<InvestmentPlan>,
+    @InjectRepository(PaymentMethod) private readonly paymentMethods: Repository<PaymentMethod>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly dataSource: DataSource,
+    private readonly audit: AuditLogsService,
+  ) {}
+
+  async agentContext(agentId: number) {
+    const agent = await this.users.findOne({ where: { id: agentId, deletedAt: IsNull() } });
+    if (!agent || !agent.agentCategoryId) throw new NotFoundException('Agent category not found');
+    const category = await this.plans.findOne({ where: { id: agent.agentCategoryId, deletedAt: IsNull() } });
+    if (!category) throw new NotFoundException('Agent category not found');
+    const [methods, history] = await Promise.all([
+      this.paymentMethods.find({ where: { status: PlanStatus.ACTIVE, deletedAt: IsNull() }, order: { createdAt: 'DESC' } }),
+      this.payments.find({ where: { agentId }, order: { createdAt: 'DESC' } }),
+    ]);
+    return { category: { id: category.id, name: category.name, categoryTier: category.categoryTier, description: category.fullDescription || category.description, minSecurityDeposit: category.minSecurityDeposit, maxSecurityDeposit: category.maxSecurityDeposit, dailyCommissionRate: category.dailyCommissionRate, cashInRate: category.cashInRate, cashOutRate: category.cashOutRate }, approved: agent.securityDepositApprovedAt !== null, securityDepositAmount: agent.securityDepositAmount, paymentMethods: methods, history };
+  }
+
+  async create(agentId: number, dto: CreateSecurityDepositPaymentDto) {
+    const agent = await this.users.findOne({ where: { id: agentId, deletedAt: IsNull() } });
+    if (!agent?.agentCategoryId) throw new NotFoundException('Agent category not found');
+    if (agent.securityDepositApprovedAt) throw new ConflictException('Security deposit is already approved');
+    const category = await this.plans.findOne({ where: { id: agent.agentCategoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
+    if (!category) throw new BadRequestException('Selected category is not active');
+    const amount = Number(dto.amount), min = Number(category.minSecurityDeposit), max = Number(category.maxSecurityDeposit);
+    if (min <= 0 || max < min || amount < min || amount > max) throw new BadRequestException(`Deposit amount must be between ${min} and ${max}`);
+    const method = await this.paymentMethods.findOne({ where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
+    if (!method) throw new BadRequestException('Select an active company payment method');
+    try {
+      const saved = await this.payments.save(this.payments.create({
+        agentId, categoryId: category.id, categoryName: category.name, categoryTier: category.categoryTier,
+        depositMinSnapshot: category.minSecurityDeposit, depositMaxSnapshot: category.maxSecurityDeposit,
+        amount: amount.toFixed(2), paymentMethodId: method.id, paymentMethodName: String(method.methodName),
+        receiverHolderName: method.accountHolderName, receiverAccountNumber: method.accountNumber, receiverAccountType: method.accountType,
+        receiverBankName: method.bankName, receiverBranchName: method.branchName, receiverInstructions: method.instructions, receiverQrCodeUrl: method.qrCodeUrl,
+        senderAccountNumber: dto.senderAccountNumber.trim(), transactionId: dto.transactionId.trim(), paymentDate: new Date(dto.paymentDate),
+        proofImageUrl: dto.proofImageUrl.trim(), notes: dto.notes?.trim() || null, status: SecurityDepositStatus.PENDING,
+      }));
+      await this.audit.record({ actorUserId: agentId, targetUserId: agentId, action: 'SECURITY_DEPOSIT_PAYMENT_SUBMITTED', module: 'security_deposits', description: `Agent submitted security deposit payment #${saved.id}`, newValues: { paymentId: saved.id, amount: saved.amount, transactionId: saved.transactionId } });
+      return saved;
+    } catch (error) {
+      if ((error as { code?: string })?.code === '23505') throw new ConflictException('This transaction ID has already been submitted');
+      throw error;
+    }
+  }
+
+  async listAdmin(filters: { status?: string; agentId?: number; categoryId?: number; paymentMethodId?: number; search?: string; from?: string; to?: string }) {
+    const qb = this.payments.createQueryBuilder('p').leftJoin(User, 'u', 'u.id = p.agentId').addSelect(['u.fullName', 'u.email', 'u.phone']);
+    if (filters.status) qb.andWhere('p.status = :status', { status: filters.status });
+    if (filters.agentId) qb.andWhere('p.agentId = :agentId', { agentId: filters.agentId });
+    if (filters.categoryId) qb.andWhere('p.categoryId = :categoryId', { categoryId: filters.categoryId });
+    if (filters.paymentMethodId) qb.andWhere('p.paymentMethodId = :methodId', { methodId: filters.paymentMethodId });
+    if (filters.from) qb.andWhere('p.createdAt >= :from', { from: filters.from });
+    if (filters.to) qb.andWhere('p.createdAt <= :to', { to: filters.to });
+    if (filters.search) qb.andWhere('(p.transactionId ILIKE :s OR p.senderAccountNumber ILIKE :s OR u.fullName ILIKE :s OR u.email ILIKE :s)', { s: `%${filters.search}%` });
+    const [items, total] = await qb.orderBy('p.createdAt', 'DESC').getManyAndCount();
+    const totals = await this.payments.createQueryBuilder('p').select('p.status', 'status').addSelect('COUNT(*)', 'count').addSelect('COALESCE(SUM(p.amount),0)', 'amount').groupBy('p.status').getRawMany();
+    const categoryTotals = await this.payments.createQueryBuilder('p').select('p.categoryId', 'categoryId').addSelect('p.categoryName', 'categoryName').addSelect('p.categoryTier', 'categoryTier').addSelect('p.status', 'status').addSelect('COUNT(*)', 'count').addSelect('COALESCE(SUM(p.amount),0)', 'amount').groupBy('p.categoryId').addGroupBy('p.categoryName').addGroupBy('p.categoryTier').addGroupBy('p.status').getRawMany();
+    const agents = items.length ? await this.users.findByIds([...new Set(items.map(p => p.agentId))]) : [];
+    const agentMap = new Map(agents.map(a => [a.id, { id: a.id, fullName: a.fullName, email: a.email, phone: a.phone }]));
+    return { items: items.map(p => ({ ...p, agent: agentMap.get(p.agentId) ?? null })), total, totals, categoryTotals };
+  }
+
+  async review(admin: AuthenticatedUser, id: number, decision: 'approve' | 'reject', reason?: string) {
+    const result = await this.dataSource.transaction(async manager => {
+      const repo = manager.getRepository(SecurityDepositPayment);
+      const users = manager.getRepository(User);
+      const notifications = manager.getRepository(AgentNotification);
+      const payment = await repo.createQueryBuilder('p').setLock('pessimistic_write').where('p.id = :id', { id }).getOne();
+      if (!payment) throw new NotFoundException('Payment request not found');
+      if (payment.status !== SecurityDepositStatus.PENDING) throw new ConflictException('Payment request has already been reviewed');
+      const agent = await users.createQueryBuilder('u').setLock('pessimistic_write').where('u.id = :id', { id: payment.agentId }).getOne();
+      if (!agent) throw new NotFoundException('Agent not found');
+      if (decision === 'approve') {
+        if (agent.securityDepositApprovedAt) throw new ConflictException('Agent security deposit is already approved');
+        payment.status = SecurityDepositStatus.APPROVED;
+        agent.securityDepositAmount = payment.amount;
+        agent.securityDepositApprovedAt = new Date();
+        agent.agentCategoryId = payment.categoryId;
+        await users.save(agent);
+      } else {
+        if (!reason?.trim()) throw new BadRequestException('Rejection reason is required');
+        payment.status = SecurityDepositStatus.REJECTED;
+        payment.rejectionReason = reason.trim();
+      }
+      payment.reviewedBy = admin.id;
+      payment.reviewedAt = new Date();
+      const saved = await repo.save(payment);
+      await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} security deposit was approved. Agent services are now available.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
+      return { payment: saved, agentId: agent.id };
+    });
+
+    // Keep audit persistence outside the approval transaction. AuditLogsService
+    // uses its own repository/connection, and running it before commit can
+    // interfere with TypeORM's transaction query runner in this workflow.
+    await this.audit.record({ actorUserId: admin.id, targetUserId: result.agentId, action: decision === 'approve' ? 'SECURITY_DEPOSIT_APPROVED' : 'SECURITY_DEPOSIT_REJECTED', module: 'security_deposits', description: `${decision === 'approve' ? 'Approved' : 'Rejected'} security deposit payment #${id}${reason ? `: ${reason}` : ''}`, newValues: { paymentId: id, amount: result.payment.amount, status: result.payment.status, reason: reason ?? null } });
+
+    return result.payment;
+  }
+}

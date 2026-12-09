@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { CategoryTier } from '../common/enums/category-tier.enum.js';
+import { RoleName } from '../common/enums/role-name.enum.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { formatMoney } from '../common/utils/decimal.util.js';
@@ -17,6 +18,7 @@ import type {
   UpdateInvestmentPlanDto,
 } from './dto/investment-plan.dto.js';
 import { InvestmentPlan } from './entities/investment-plan.entity.js';
+import { User } from '../users/entities/user.entity.js';
 
 export interface CategoryListOptions {
   page?: number;
@@ -33,6 +35,8 @@ export class InvestmentPlansService {
   constructor(
     @InjectRepository(InvestmentPlan)
     private readonly planRepo: Repository<InvestmentPlan>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
@@ -68,6 +72,12 @@ export class InvestmentPlansService {
     }
   }
 
+  private validateDepositBounds(min: number, max: number) {
+    if (min < 0 || max < min || ((min === 0) !== (max === 0))) {
+      throw new BadRequestException('Security deposit limits must both be zero (disabled) or maximum must be at least minimum');
+    }
+  }
+
   async findAllPublic(homepageOnly = false) {
     const categories = await this.planRepo.find({
       where: {
@@ -93,7 +103,15 @@ export class InvestmentPlansService {
       where: { id, deletedAt: IsNull() },
     });
     if (!category) throw new NotFoundException('Category not found');
-    return this.serializeCategory(category);
+    return { ...this.serializeCategory(category), agentCount: await this.countAgentsInCategory(id) };
+  }
+
+  private async countAgentsInCategory(categoryId: number): Promise<number> {
+    return this.userRepo.createQueryBuilder('user')
+      .innerJoin('user.role', 'role')
+      .where('user.agentCategoryId = :categoryId', { categoryId })
+      .andWhere('role.name IN (:...agentRoles)', { agentRoles: [RoleName.AGENT, RoleName.STAR] })
+      .getCount();
   }
 
   async findAllAdmin(options: CategoryListOptions = {}) {
@@ -136,9 +154,20 @@ export class InvestmentPlansService {
       this.planRepo.count({ where: { deletedAt: IsNull(), status: PlanStatus.ACTIVE } }),
       this.planRepo.count({ where: { deletedAt: IsNull(), status: PlanStatus.ACTIVE, isHomepageVisible: true } }),
     ]);
+    const agentCounts = items.length
+      ? await this.userRepo.createQueryBuilder('user')
+          .select('user.agentCategoryId', 'categoryId')
+          .addSelect('COUNT(user.id)', 'agentCount')
+          .innerJoin('user.role', 'role')
+          .where('user.agentCategoryId IN (:...categoryIds)', { categoryIds: items.map((category) => category.id) })
+          .andWhere('role.name IN (:...agentRoles)', { agentRoles: [RoleName.AGENT, RoleName.STAR] })
+          .groupBy('user.agentCategoryId')
+          .getRawMany<{ categoryId: string; agentCount: string }>()
+      : [];
+    const agentCountMap = new Map(agentCounts.map((row) => [Number(row.categoryId), Number(row.agentCount)]));
 
     return {
-      items: items.map((category) => this.serializeCategory(category)),
+      items: items.map((category) => ({ ...this.serializeCategory(category), agentCount: agentCountMap.get(category.id) ?? 0 })),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
       stats: {
         totalCategories,
@@ -151,6 +180,7 @@ export class InvestmentPlansService {
 
   async create(actor: AuthenticatedUser, dto: CreateInvestmentPlanDto, meta: RequestMeta) {
     this.validateAmountBounds(dto.minAmount, dto.maxAmount);
+    this.validateDepositBounds(dto.minSecurityDeposit ?? 0, dto.maxSecurityDeposit ?? 0);
     const slug = this.slugify(dto.slug || dto.name);
     await this.assertUniqueSlug(slug);
 
@@ -167,6 +197,8 @@ export class InvestmentPlansService {
       cashOutRate: formatMoney(dto.categoryTier === CategoryTier.A ? 0 : (dto.cashOutRate ?? 0.5)),
       minAmount: formatMoney(dto.minAmount),
       maxAmount: formatMoney(dto.maxAmount),
+      minSecurityDeposit: formatMoney(dto.minSecurityDeposit ?? 0),
+      maxSecurityDeposit: formatMoney(dto.maxSecurityDeposit ?? 0),
       displayOrder: dto.displayOrder ?? 0,
       isHomepageVisible: dto.isHomepageVisible ?? true,
       status: dto.status ?? PlanStatus.ACTIVE,
@@ -222,6 +254,9 @@ export class InvestmentPlansService {
     const nextMin = dto.minAmount ?? Number(category.minAmount);
     const nextMax = dto.maxAmount ?? Number(category.maxAmount);
     this.validateAmountBounds(nextMin, nextMax);
+    const nextDepositMin = dto.minSecurityDeposit ?? Number(category.minSecurityDeposit);
+    const nextDepositMax = dto.maxSecurityDeposit ?? Number(category.maxSecurityDeposit);
+    this.validateDepositBounds(nextDepositMin, nextDepositMax);
     const nextSlug = dto.slug !== undefined
       ? this.slugify(dto.slug)
       : dto.name !== undefined
@@ -254,6 +289,8 @@ export class InvestmentPlansService {
     }
     if (dto.minAmount !== undefined) category.minAmount = formatMoney(dto.minAmount);
     if (dto.maxAmount !== undefined) category.maxAmount = formatMoney(dto.maxAmount);
+    if (dto.minSecurityDeposit !== undefined) category.minSecurityDeposit = formatMoney(dto.minSecurityDeposit);
+    if (dto.maxSecurityDeposit !== undefined) category.maxSecurityDeposit = formatMoney(dto.maxSecurityDeposit);
     if (dto.displayOrder !== undefined) category.displayOrder = dto.displayOrder;
     if (dto.status !== undefined) category.status = dto.status;
     if (dto.isHomepageVisible !== undefined) category.isHomepageVisible = dto.isHomepageVisible;

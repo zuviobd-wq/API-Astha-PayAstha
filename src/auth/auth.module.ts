@@ -9,6 +9,7 @@ import { UserPermission } from '../permissions/entities/user-permission.entity.j
 import { Role } from '../roles/entities/role.entity.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
 import { User } from '../users/entities/user.entity.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { PasswordResetToken } from './entities/password-reset-token.entity.js';
@@ -20,6 +21,7 @@ import { LocalStrategy } from './strategies/local.strategy.js';
   imports: [
     TypeOrmModule.forFeature([
       User,
+      InvestmentPlan,
       Role,
       Permission,
       UserPermission,

@@ -7,7 +7,7 @@ import { CommissionsService } from './commissions.service.js';
 
 describe('Category A security-deposit daily commissions', () => {
   it('credits the current balance once per date and snapshots future rate changes', async () => {
-    const agent = { id: 7, agentCategory: AgentCategory.A, status: UserStatus.ACTIVE, role: { name: 'AGENT' } };
+    const agent = { id: 7, agentCategory: AgentCategory.A, agentCategoryId: 4, securityDepositAmount: '25000.00', securityDepositApprovedAt: new Date('2026-12-08T00:00:00Z'), status: UserStatus.ACTIVE, role: { name: 'AGENT' } };
     const plan = { id: 4, categoryTier: CategoryTier.A, status: PlanStatus.ACTIVE, dailyCommissionRate: '1.00' };
     const history: Array<Record<string, unknown>> = [];
     const ledgerEntries: Array<Record<string, unknown>> = [];

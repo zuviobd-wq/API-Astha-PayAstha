@@ -14,6 +14,7 @@ import type { CookieOptions, Response } from 'express';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
+import { AgentCategory } from '../common/enums/agent-category.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
 import type {
   AuthenticatedUser,
@@ -34,6 +35,8 @@ import { Role } from '../roles/entities/role.entity.js';
 import { Permission } from '../permissions/entities/permission.entity.js';
 import { UserPermission } from '../permissions/entities/user-permission.entity.js';
 import { User } from '../users/entities/user.entity.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
+import { PlanStatus } from '../common/enums/investment.enum.js';
 import { hashPassword } from '../users/users.service.js';
 import type { RegisterDto } from './dto/auth.dto.js';
 import { PasswordResetToken } from './entities/password-reset-token.entity.js';
@@ -43,7 +46,10 @@ const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
 
-export function parseDurationToMs(value: string | undefined, fallbackMs: number): number {
+export function parseDurationToMs(
+  value: string | undefined,
+  fallbackMs: number,
+): number {
   if (!value) return fallbackMs;
   const trimmed = value.trim();
   const match = /^(\d+)(s|m|h|d)?$/i.exec(trimmed);
@@ -64,6 +70,8 @@ export class AuthService {
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    @InjectRepository(InvestmentPlan)
+    private readonly planRepo: Repository<InvestmentPlan>,
     @InjectRepository(Role)
     private readonly roleRepo: Repository<Role>,
     @InjectRepository(Permission)
@@ -109,7 +117,9 @@ export class AuthService {
       .get<string>('COOKIE_SAMESITE', 'lax')
       .toLowerCase();
     const sameSite: CookieOptions['sameSite'] =
-      sameSiteRaw === 'strict' || sameSiteRaw === 'none' || sameSiteRaw === 'lax'
+      sameSiteRaw === 'strict' ||
+      sameSiteRaw === 'none' ||
+      sameSiteRaw === 'lax'
         ? sameSiteRaw
         : 'lax';
     const domain = this.configService.get<string>('COOKIE_DOMAIN') || undefined;
@@ -337,6 +347,26 @@ export class AuthService {
       throw new BadRequestException('Default AGENT role is not configured');
     }
 
+    const selectedCategory = await this.planRepo.findOne({
+      where: {
+        id: dto.categoryId,
+        status: PlanStatus.ACTIVE,
+        deletedAt: IsNull(),
+      },
+    });
+    if (!selectedCategory) {
+      throw new BadRequestException('Selected category is unavailable');
+    }
+    if (
+      ![AgentCategory.A, AgentCategory.B].includes(
+        selectedCategory.categoryTier as unknown as AgentCategory,
+      )
+    ) {
+      throw new BadRequestException(
+        'Agent registration is available for Category A and Category B only',
+      );
+    }
+
     const passwordHash = await hashPassword(dto.password);
     const createdUser = await this.userRepo.save(
       this.userRepo.create({
@@ -348,8 +378,10 @@ export class AuthService {
         address: dto.address?.trim() || null,
         password: passwordHash,
         roleId: agentRole.id,
-        agentCategory: dto.agentCategory,
-        status: UserStatus.INACTIVE,
+        agentCategory:
+          selectedCategory.categoryTier as unknown as AgentCategory,
+        agentCategoryId: selectedCategory.id,
+        status: UserStatus.ACTIVE,
         createdIp: meta.ipAddress,
         createdUserAgent: meta.userAgent,
         updatedIp: meta.ipAddress,
@@ -360,15 +392,21 @@ export class AuthService {
     await this.auditLogsService.record({
       actorUserId: createdUser.id,
       targetUserId: createdUser.id,
-      action: 'AGENT_REGISTERED_PENDING_APPROVAL',
+      action: 'AGENT_REGISTERED_SECURITY_DEPOSIT_REQUIRED',
       module: 'auth',
-      description: `Agent ${createdUser.email} registered (pending admin approval)`,
+      description: `Agent ${createdUser.email} registered; security deposit approval is required before financial services`,
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
 
     return {
-      requiresApproval: true,
+      requiresApproval: false,
+      requiresSecurityDeposit: true,
+      category: {
+        id: selectedCategory.id,
+        name: selectedCategory.name,
+        categoryTier: selectedCategory.categoryTier,
+      },
       user: {
         id: createdUser.id,
         fullName: createdUser.fullName,
@@ -408,11 +446,12 @@ export class AuthService {
     });
 
     const csrfToken = this.setAuthCookies(res, accessToken, refreshToken);
-    const permissions = await this.permissionsService.getEffectivePermissionKeys(
-      user.id,
-      user.roleId,
-      user.role.name,
-    );
+    const permissions =
+      await this.permissionsService.getEffectivePermissionKeys(
+        user.id,
+        user.roleId,
+        user.role.name,
+      );
 
     await this.auditLogsService.record({
       actorUserId: user.id,

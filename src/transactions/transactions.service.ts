@@ -24,6 +24,7 @@ import type {
   RejectAgentTransactionDto,
 } from './dto/transaction.dto.js';
 import { AgentTransaction } from './entities/agent-transaction.entity.js';
+import { assertSecurityDepositApproved } from '../security-deposits/security-deposit-access.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
@@ -110,6 +111,8 @@ export class TransactionsService {
     if (await this.txRepo.findOne({ where: { referenceNumber: refNumber } })) {
       throw new ConflictException('Duplicate transaction reference number');
     }
+
+    await assertSecurityDepositApproved(this.dataSource, actor.id);
 
     const requestAmount = toDecimal(dto.amount);
     const windowStart = new Date(now.getTime() - TWENTY_FOUR_HOURS_MS);

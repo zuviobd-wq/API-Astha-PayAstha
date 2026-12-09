@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsEnum,
   IsOptional,
+  IsInt,
   IsString,
   MaxLength,
 } from 'class-validator';
@@ -50,6 +52,12 @@ export class UpdateUserDto {
   @IsOptional()
   @IsEnum(AgentCategory)
   agentCategory?: AgentCategory;
+
+  @ApiPropertyOptional({ description: 'Configured category assigned to an agent' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  categoryId?: number;
 
   @ApiPropertyOptional({ enum: RoleName })
   @IsOptional()

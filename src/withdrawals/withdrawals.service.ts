@@ -18,6 +18,7 @@ import { CommissionLedger } from '../commissions/entities/commission-ledger.enti
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import type { CreateWithdrawalDto } from './dto/withdrawal.dto.js';
 import { Withdrawal } from './entities/withdrawal.entity.js';
+import { assertSecurityDepositApproved } from '../security-deposits/security-deposit-access.js';
 
 export function isWithdrawalDaySunday(date: Date = new Date()): boolean {
   const weekday = new Intl.DateTimeFormat('en-US', {
@@ -56,6 +57,8 @@ export class WithdrawalsService {
         return existing;
       }
     }
+
+    await assertSecurityDepositApproved(this.dataSource, actor.id);
 
     const requestAmount = toDecimal(dto.amount);
     const commissionModel = dto.commissionModel ?? CommissionModelType.FIXED;

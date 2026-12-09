@@ -189,6 +189,23 @@ export class MfsCommissionsController {
     return { success: true, message: 'Agent notifications loaded', data };
   }
 
+  @Get('agent/notifications/history')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List all notifications for the authenticated agent with pagination' })
+  async listMyNotificationHistory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.getAgentNotificationHistory(
+      user.id,
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 20,
+    );
+    return { success: true, message: 'Agent notification history loaded', data };
+  }
+
   @Patch('agent/notifications/:id/read')
   @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')

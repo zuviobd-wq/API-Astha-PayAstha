@@ -40,6 +40,7 @@ import type { RequestMeta } from '../permissions/permissions.service.js';
 import { User } from '../users/entities/user.entity.js';
 import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
 import { Withdrawal } from '../withdrawals/entities/withdrawal.entity.js';
+import { assertSecurityDepositApproved } from '../security-deposits/security-deposit-access.js';
 import type {
   CreateMfsTransactionDto,
   CreateAdminCashInDto,
@@ -315,6 +316,7 @@ export class MfsCommissionsService {
     meta: RequestMeta,
     now: Date = new Date(),
   ) {
+    await assertSecurityDepositApproved(this.dataSource, actor.id);
     const reference = dto.externalReferenceId.trim();
     const idempotencyKey = dto.idempotencyKey.trim();
     const existing = await this.txRepo.findOne({ where: { idempotencyKey } });
@@ -697,6 +699,22 @@ export class MfsCommissionsService {
     });
   }
 
+  async getAgentNotificationHistory(agentId: number, page = 1, limit = 20) {
+    const safePage = Math.max(1, Math.trunc(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit) || 20));
+    const [items, total] = await this.dataSource.getRepository(AgentNotification).findAndCount({
+      where: { agentId },
+      relations: ['transaction', 'transaction.category', 'transaction.paymentMethod'],
+      order: { createdAt: 'DESC', id: 'DESC' },
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
+    });
+    return {
+      items,
+      meta: { total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit) },
+    };
+  }
+
   async markAgentNotificationRead(agentId: number, notificationId: number) {
     const repo = this.dataSource.getRepository(AgentNotification);
     const notification = await repo.findOne({ where: { id: notificationId, agentId } });
@@ -988,6 +1006,9 @@ export class MfsCommissionsService {
         .getOne();
       if (!agent || agent.status !== UserStatus.ACTIVE || ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName)) {
         throw new BadRequestException('An active agent account is required to submit a transaction');
+      }
+      if (!agent.securityDepositApprovedAt || Number(agent.securityDepositAmount ?? 0) <= 0) {
+        throw new BadRequestException('Complete your security deposit payment and wait for admin approval before using agent services');
       }
 
       const settingRepo = manager.getRepository(MfsCommissionSetting);

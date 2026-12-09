@@ -68,6 +68,12 @@ export class InvestmentPlan {
   @Column({ name: 'max_amount', type: 'numeric', precision: 14, scale: 2 })
   maxAmount: string;
 
+  @Column({ name: 'min_security_deposit', type: 'numeric', precision: 14, scale: 2, default: '0.00' })
+  minSecurityDeposit: string;
+
+  @Column({ name: 'max_security_deposit', type: 'numeric', precision: 14, scale: 2, default: '0.00' })
+  maxSecurityDeposit: string;
+
   @Column({
     name: 'daily_commission_rate',
     type: 'numeric',

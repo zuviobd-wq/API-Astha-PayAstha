@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsInt,
   Matches,
   MaxLength,
   MinLength,
@@ -13,9 +14,14 @@ import { AgentCategory } from '../../common/enums/agent-category.enum.js';
 import { PASSWORD_POLICY_MESSAGE } from '../../users/dto/create-user.dto.js';
 
 export class RegisterDto {
-  @ApiProperty({ enum: AgentCategory, example: AgentCategory.A })
+  @ApiProperty({ example: 3, description: 'Selected active service category ID' })
+  @IsInt()
+  categoryId: number;
+
+  @ApiPropertyOptional({ enum: AgentCategory, example: AgentCategory.A, description: 'Legacy category tier; categoryId is authoritative' })
+  @IsOptional()
   @IsEnum(AgentCategory)
-  agentCategory: AgentCategory;
+  agentCategory?: AgentCategory;
 
   @ApiProperty({ example: 'Arafat Rahman' })
   @IsString()

@@ -20,6 +20,8 @@ import { PaymentMethod } from '../payment-methods/entities/payment-method.entity
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import type { CreateInvestmentDto } from './dto/investment.dto.js';
 import { Investment } from './entities/investment.entity.js';
+import { RoleName } from '../common/enums/role-name.enum.js';
+import { assertSecurityDepositApproved } from '../security-deposits/security-deposit-access.js';
 
 @Injectable()
 export class InvestmentsService {
@@ -41,6 +43,9 @@ export class InvestmentsService {
     dto: CreateInvestmentDto,
     meta: RequestMeta,
   ) {
+    if (actor.roleName === RoleName.AGENT || actor.roleName === RoleName.STAR) {
+      await assertSecurityDepositApproved(this.dataSource, actor.id);
+    }
     const plan = await this.planRepo.findOne({
       where: { id: dto.planId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
     });

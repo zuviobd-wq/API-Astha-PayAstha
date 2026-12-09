@@ -66,6 +66,7 @@ describe('AuthService', () => {
     vi.clearAllMocks();
     service = new AuthService(
       mockUserRepo as any,
+      { findOne: vi.fn() } as any,
       mockRoleRepo as any,
       mockPermissionRepo as any,
       mockUserPermissionRepo as any,

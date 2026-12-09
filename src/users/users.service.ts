@@ -24,6 +24,8 @@ import { SessionsService } from '../sessions/sessions.service.js';
 import type { CreateUserDto } from './dto/create-user.dto.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
 import { User } from './entities/user.entity.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
+import { PlanStatus } from '../common/enums/investment.enum.js';
 
 export const ARGON2_OPTIONS = {
   type: argon2.argon2id as 0 | 1 | 2,
@@ -62,6 +64,9 @@ export class UsersService {
       nidNumber: user.nidNumber ?? null,
       businessName: user.businessName ?? null,
       agentCategory: user.agentCategory ?? null,
+      agentCategoryId: user.agentCategoryId ?? null,
+      securityDepositAmount: user.securityDepositAmount ?? null,
+      securityDepositApprovedAt: user.securityDepositApprovedAt ?? null,
       address: user.address ?? null,
       role: user.role
         ? {
@@ -205,6 +210,11 @@ export class UsersService {
     const savedUser = await this.dataSource.transaction(async (manager) => {
       const uRepo = manager.getRepository(User);
       const upRepo = manager.getRepository(UserPermission);
+      const isAgent = [RoleName.AGENT, RoleName.STAR].includes(targetRole.name as RoleName);
+      const category = isAgent && dto.categoryId ? await manager.getRepository(InvestmentPlan).findOne({ where: { id: dto.categoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } }) : null;
+      if (isAgent && (!category || String(category.categoryTier) !== dto.agentCategory)) {
+        throw new BadRequestException('Select an active service category that matches the agent tier');
+      }
 
       const newUser = uRepo.create({
         fullName: dto.fullName.trim(),
@@ -215,9 +225,10 @@ export class UsersService {
         nidNumber: dto.nidNumber?.trim() || null,
         businessName: dto.businessName?.trim() || null,
         address: dto.address?.trim() || null,
-        agentCategory: [RoleName.AGENT, RoleName.STAR].includes(targetRole.name as RoleName)
+        agentCategory: isAgent
           ? dto.agentCategory!
           : null,
+        agentCategoryId: isAgent ? category!.id : null,
         roleId: targetRole.id,
         status: dto.status ?? UserStatus.ACTIVE,
         createdById: actor.id,
@@ -439,7 +450,21 @@ export class UsersService {
       if (![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName) && dto.role !== RoleName.AGENT && dto.role !== RoleName.STAR) {
         throw new BadRequestException('Only agents can have an agent category');
       }
+      if (dto.agentCategory !== user.agentCategory && dto.categoryId === undefined) {
+        throw new BadRequestException('Select the service category when changing an agent category');
+      }
       user.agentCategory = dto.agentCategory;
+    }
+    if (dto.categoryId !== undefined) {
+      if (![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName) && dto.role !== RoleName.AGENT && dto.role !== RoleName.STAR) throw new BadRequestException('Only agents can be assigned an agent service category');
+      const category = await this.dataSource.getRepository(InvestmentPlan).findOne({ where: { id: dto.categoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
+      const nextTier = dto.agentCategory ?? user.agentCategory;
+      if (!category || String(category.categoryTier) !== nextTier) throw new BadRequestException('Select an active service category that matches the agent tier');
+      if (user.agentCategoryId !== category.id) {
+        user.agentCategoryId = category.id;
+        user.securityDepositAmount = null;
+        user.securityDepositApprovedAt = null;
+      }
     }
 
     if (dto.role !== undefined && dto.role !== user.role.name) {
