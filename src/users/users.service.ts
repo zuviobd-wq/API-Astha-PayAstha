@@ -11,6 +11,7 @@ import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
+import { AgentCategory } from '../common/enums/agent-category.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { Permission } from '../permissions/entities/permission.entity.js';
 import { UserPermission } from '../permissions/entities/user-permission.entity.js';
@@ -60,6 +61,7 @@ export class UsersService {
       profileImage: user.profileImage,
       nidNumber: user.nidNumber ?? null,
       businessName: user.businessName ?? null,
+      agentCategory: user.agentCategory ?? null,
       address: user.address ?? null,
       role: user.role
         ? {
@@ -161,6 +163,12 @@ export class UsersService {
     if (!targetRole) {
       throw new BadRequestException(`Role "${dto.role}" does not exist`);
     }
+    if (
+      [RoleName.AGENT, RoleName.STAR].includes(targetRole.name as RoleName) &&
+      !dto.agentCategory
+    ) {
+      throw new BadRequestException('Agent category must be selected');
+    }
 
     const requestedPermissions = dto.permissions ?? [];
     if (requestedPermissions.length > 0) {
@@ -207,6 +215,9 @@ export class UsersService {
         nidNumber: dto.nidNumber?.trim() || null,
         businessName: dto.businessName?.trim() || null,
         address: dto.address?.trim() || null,
+        agentCategory: [RoleName.AGENT, RoleName.STAR].includes(targetRole.name as RoleName)
+          ? dto.agentCategory!
+          : null,
         roleId: targetRole.id,
         status: dto.status ?? UserStatus.ACTIVE,
         createdById: actor.id,
@@ -382,6 +393,7 @@ export class UsersService {
       fullName: user.fullName,
       phone: user.phone,
       role: user.role.name,
+      agentCategory: user.agentCategory,
     };
 
     if (dto.phone !== undefined && dto.phone !== user.phone) {
@@ -423,6 +435,13 @@ export class UsersService {
       user.address = dto.address ? dto.address.trim() : null;
     }
 
+    if (dto.agentCategory !== undefined) {
+      if (![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName) && dto.role !== RoleName.AGENT && dto.role !== RoleName.STAR) {
+        throw new BadRequestException('Only agents can have an agent category');
+      }
+      user.agentCategory = dto.agentCategory;
+    }
+
     if (dto.role !== undefined && dto.role !== user.role.name) {
       await this.ensureNotLastActiveAdmin(user);
       const newRole = await this.roleRepo.findOne({
@@ -433,6 +452,11 @@ export class UsersService {
       }
       user.roleId = newRole.id;
       user.role = newRole;
+      if (![RoleName.AGENT, RoleName.STAR].includes(newRole.name as RoleName)) {
+        user.agentCategory = null;
+      } else if (!user.agentCategory) {
+        user.agentCategory = AgentCategory.B;
+      }
     }
 
     user.updatedById = actor.id;
@@ -453,6 +477,7 @@ export class UsersService {
         fullName: user.fullName,
         phone: user.phone,
         role: user.role.name,
+        agentCategory: user.agentCategory,
       },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,

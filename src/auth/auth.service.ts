@@ -348,6 +348,7 @@ export class AuthService {
         address: dto.address?.trim() || null,
         password: passwordHash,
         roleId: agentRole.id,
+        agentCategory: dto.agentCategory,
         status: UserStatus.INACTIVE,
         createdIp: meta.ipAddress,
         createdUserAgent: meta.userAgent,

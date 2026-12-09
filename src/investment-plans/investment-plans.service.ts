@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { CategoryTier } from '../common/enums/category-tier.enum.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { formatMoney } from '../common/utils/decimal.util.js';
@@ -162,8 +163,8 @@ export class InvestmentPlansService {
       fullDescription,
       thumbnailImage: dto.thumbnailImage?.trim() || null,
       bannerImage: dto.bannerImage?.trim() || null,
-      cashInRate: formatMoney(dto.cashInRate ?? 1),
-      cashOutRate: formatMoney(dto.cashOutRate ?? 0.5),
+      cashInRate: formatMoney(dto.categoryTier === CategoryTier.A ? 0 : (dto.cashInRate ?? 1)),
+      cashOutRate: formatMoney(dto.categoryTier === CategoryTier.A ? 0 : (dto.cashOutRate ?? 0.5)),
       minAmount: formatMoney(dto.minAmount),
       maxAmount: formatMoney(dto.maxAmount),
       displayOrder: dto.displayOrder ?? 0,
@@ -171,7 +172,7 @@ export class InvestmentPlansService {
       status: dto.status ?? PlanStatus.ACTIVE,
       // Retained for legacy financial records that still reference this table.
       investmentAmount: formatMoney(dto.minAmount),
-      dailyCommissionRate: formatMoney(dto.cashInRate ?? 1),
+      dailyCommissionRate: formatMoney(dto.categoryTier === CategoryTier.A ? (dto.dailyCommissionRate ?? 1) : (dto.cashInRate ?? 1)),
       durationDays: 1,
       description: fullDescription,
       termsAndConditions: fullDescription,
@@ -190,6 +191,7 @@ export class InvestmentPlansService {
         name: saved.name,
         slug: saved.slug,
         categoryTier: saved.categoryTier,
+        dailyCommissionRate: saved.dailyCommissionRate,
         cashInRate: saved.cashInRate,
         cashOutRate: saved.cashOutRate,
         status: saved.status,
@@ -211,6 +213,7 @@ export class InvestmentPlansService {
       categoryTier: category.categoryTier,
       cashInRate: category.cashInRate,
       cashOutRate: category.cashOutRate,
+      dailyCommissionRate: category.dailyCommissionRate,
       minAmount: category.minAmount,
       maxAmount: category.maxAmount,
       status: category.status,
@@ -236,11 +239,19 @@ export class InvestmentPlansService {
     }
     if (dto.thumbnailImage !== undefined) category.thumbnailImage = dto.thumbnailImage?.trim() || null;
     if (dto.bannerImage !== undefined) category.bannerImage = dto.bannerImage?.trim() || null;
-    if (dto.cashInRate !== undefined) {
-      category.cashInRate = formatMoney(dto.cashInRate);
-      category.dailyCommissionRate = formatMoney(dto.cashInRate);
+    if (category.categoryTier === CategoryTier.A) {
+      category.cashInRate = '0.00';
+      category.cashOutRate = '0.00';
+      if (dto.dailyCommissionRate !== undefined) {
+        category.dailyCommissionRate = formatMoney(dto.dailyCommissionRate);
+      }
+    } else {
+      if (dto.cashInRate !== undefined) {
+        category.cashInRate = formatMoney(dto.cashInRate);
+        category.dailyCommissionRate = formatMoney(dto.cashInRate);
+      }
+      if (dto.cashOutRate !== undefined) category.cashOutRate = formatMoney(dto.cashOutRate);
     }
-    if (dto.cashOutRate !== undefined) category.cashOutRate = formatMoney(dto.cashOutRate);
     if (dto.minAmount !== undefined) category.minAmount = formatMoney(dto.minAmount);
     if (dto.maxAmount !== undefined) category.maxAmount = formatMoney(dto.maxAmount);
     if (dto.displayOrder !== undefined) category.displayOrder = dto.displayOrder;
@@ -260,6 +271,7 @@ export class InvestmentPlansService {
         slug: saved.slug,
         cashInRate: saved.cashInRate,
         cashOutRate: saved.cashOutRate,
+        dailyCommissionRate: saved.dailyCommissionRate,
         minAmount: saved.minAmount,
         maxAmount: saved.maxAmount,
         status: saved.status,

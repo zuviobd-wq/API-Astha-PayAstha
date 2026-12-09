@@ -96,12 +96,16 @@ export class CommissionsController {
     @Query('limit') limit?: string,
     @Query('status') status?: CommissionStatus,
     @Query('agentId') agentId?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
   ) {
     const data = await this.commissionsService.findAllAdmin({
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 20,
       status,
       agentId: agentId ? Number(agentId) : undefined,
+      dateFrom,
+      dateTo,
     });
     return {
       success: true,

@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
+  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -8,9 +9,14 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { AgentCategory } from '../../common/enums/agent-category.enum.js';
 import { PASSWORD_POLICY_MESSAGE } from '../../users/dto/create-user.dto.js';
 
 export class RegisterDto {
+  @ApiProperty({ enum: AgentCategory, example: AgentCategory.A })
+  @IsEnum(AgentCategory)
+  agentCategory: AgentCategory;
+
   @ApiProperty({ example: 'Arafat Rahman' })
   @IsString()
   @IsNotEmpty()

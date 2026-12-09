@@ -42,7 +42,7 @@ export class TransactionCommission {
   transactionType: MfsTransactionType;
 
   @Column({ name: 'channel_code', type: 'varchar', length: 30 })
-  channelCode: MfsChannelCode;
+  channelCode: MfsChannelCode | string;
 
   @Column({ name: 'transaction_amount', type: 'numeric', precision: 14, scale: 2 })
   transactionAmount: string;

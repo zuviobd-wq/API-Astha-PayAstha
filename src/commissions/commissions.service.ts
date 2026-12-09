@@ -2,7 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import {
   CommissionModelType,
@@ -10,7 +10,11 @@ import {
   InvestmentStatus,
   LedgerEntryType,
   WithdrawalStatus,
+  PlanStatus,
 } from '../common/enums/investment.enum.js';
+import { CategoryTier } from '../common/enums/category-tier.enum.js';
+import { AgentCategory } from '../common/enums/agent-category.enum.js';
+import { UserStatus } from '../common/enums/user-status.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import {
   calculateDailyCommission,
@@ -18,6 +22,8 @@ import {
   toDecimal,
 } from '../common/utils/decimal.util.js';
 import { Investment } from '../investments/entities/investment.entity.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
+import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import { User } from '../users/entities/user.entity.js';
 import { Withdrawal } from '../withdrawals/entities/withdrawal.entity.js';
@@ -49,7 +55,7 @@ export class CommissionsService {
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async handleDailyCommissionCron() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
     const result = await this.generateDailyCommissions(today);
     this.logger.log(
       `Daily commission job for ${today}: generated=${result.generated}, skipped=${result.skipped}`,
@@ -57,7 +63,7 @@ export class CommissionsService {
   }
 
   async generateDailyCommissions(targetDate?: string) {
-    const commissionDate = targetDate ?? new Date().toISOString().slice(0, 10);
+    const commissionDate = targetDate ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
     const now = new Date();
 
     const approvedInvestments = await this.investmentRepo
@@ -66,10 +72,25 @@ export class CommissionsService {
       .andWhere('(inv.expiresAt IS NULL OR inv.expiresAt > :now)', { now })
       .getMany();
 
+    const activeAPlan = await this.dataSource.getRepository(InvestmentPlan).findOne({
+      where: { categoryTier: CategoryTier.A, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+      order: { displayOrder: 'ASC', id: 'ASC' },
+    });
+    const categoryAAgents = await this.userRepo.find({
+      where: { agentCategory: AgentCategory.A, status: UserStatus.ACTIVE },
+      relations: { role: true },
+    });
+
     let generated = 0;
     let skipped = 0;
 
-    for (const inv of approvedInvestments) {
+    // Legacy investment commissions remain for users without an A/B category.
+    // A and B agents use the new category-specific commission models below.
+    const categoryAgentIds = new Set(
+      (await this.userRepo.find({ where: [{ agentCategory: AgentCategory.A }, { agentCategory: AgentCategory.B }] }))
+        .map((user) => user.id),
+    );
+    for (const inv of approvedInvestments.filter((item) => !categoryAgentIds.has(item.agentId))) {
       const created = await this.dataSource.transaction(async (manager) => {
         const commRepo = manager.getRepository(Commission);
         const existing = await commRepo.findOne({
@@ -95,6 +116,7 @@ export class CommissionsService {
           commRepo.create({
             agentId: inv.agentId,
             investmentId: inv.id,
+            commissionSource: 'INVESTMENT',
             investmentAmount: inv.amount,
             commissionPercentage: formatMoney(rate),
             commissionAmount,
@@ -139,11 +161,67 @@ export class CommissionsService {
       else skipped += 1;
     }
 
+    for (const agent of categoryAAgents) {
+      const created = await this.dataSource.transaction(async (manager) => {
+        const agentRepo = manager.getRepository(User);
+        await agentRepo.createQueryBuilder('agent')
+          .setLock('pessimistic_write')
+          .where('agent.id = :id', { id: agent.id })
+          .getOne();
+
+        const commRepo = manager.getRepository(Commission);
+        const existing = await commRepo.findOne({
+          where: { agentId: agent.id, commissionDate, commissionSource: 'SECURITY_DEPOSIT' },
+        });
+        if (existing) return false;
+
+        const balance = await manager.getRepository(AgentBalance).findOne({ where: { agentId: agent.id } });
+        const deposit = toDecimal(balance?.balance ?? 0);
+        if (!activeAPlan || deposit.lte(0)) return false;
+
+        const rate = activeAPlan.dailyCommissionRate;
+        const commissionAmount = calculateDailyCommission(deposit, rate);
+        const savedCommission = await commRepo.save(commRepo.create({
+          agentId: agent.id,
+          investmentId: null,
+          investment: null,
+          investmentAmount: formatMoney(deposit),
+          commissionSource: 'SECURITY_DEPOSIT',
+          commissionPercentage: formatMoney(rate),
+          commissionAmount,
+          commissionDate,
+          status: CommissionStatus.AVAILABLE,
+        }));
+
+        const ledgerRepository = manager.getRepository(CommissionLedger);
+        const latestLedger = await ledgerRepository.createQueryBuilder('cl')
+          .setLock('pessimistic_write')
+          .where('cl.agentId = :agentId', { agentId: agent.id })
+          .andWhere('cl.commissionModel = :model', { model: CommissionModelType.FIXED })
+          .orderBy('cl.id', 'DESC')
+          .getOne();
+        const nextBalance = toDecimal(latestLedger?.balanceAfter ?? 0).plus(toDecimal(commissionAmount));
+        await ledgerRepository.save(ledgerRepository.create({
+          agentId: agent.id,
+          commissionModel: CommissionModelType.FIXED,
+          entryType: LedgerEntryType.COMMISSION_CREDIT,
+          amount: commissionAmount,
+          balanceAfter: formatMoney(nextBalance),
+          referenceType: 'COMMISSION',
+          referenceId: savedCommission.id,
+          description: `Daily security deposit commission (${formatMoney(rate)}%) on ৳${formatMoney(deposit)} for ${commissionDate}`,
+        }));
+        return true;
+      });
+      if (created) generated += 1;
+      else skipped += 1;
+    }
+
     return { commissionDate, generated, skipped };
   }
 
   async getAgentSummary(agentId: number) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
 
     const [
       approvedInvestments,
@@ -151,6 +229,9 @@ export class CommissionsService {
       latestLedger,
       commissions,
       withdrawals,
+      agent,
+      agentBalance,
+      activeAPlan,
     ] = await Promise.all([
       this.investmentRepo.find({
         where: { agentId, status: InvestmentStatus.APPROVED },
@@ -171,12 +252,21 @@ export class CommissionsService {
       this.withdrawalRepo.find({
         where: { agentId, commissionModel: CommissionModelType.FIXED },
       }),
+      this.userRepo.findOne({ where: { id: agentId } }),
+      this.dataSource.getRepository(AgentBalance).findOne({ where: { agentId } }),
+      this.dataSource.getRepository(InvestmentPlan).findOne({
+        where: { categoryTier: CategoryTier.A, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+        order: { displayOrder: 'ASC', id: 'ASC' },
+      }),
     ]);
 
     const totalInvestment = approvedInvestments.reduce(
       (sum, inv) => sum.plus(toDecimal(inv.amount)),
       new Decimal(0),
     );
+    const securityDeposit = agent?.agentCategory === AgentCategory.A
+      ? toDecimal(agentBalance?.balance ?? 0)
+      : totalInvestment;
 
     const todaysCommission = commissions
       .filter((c) => c.commissionDate === today && c.status !== CommissionStatus.REVERSED)
@@ -202,13 +292,12 @@ export class CommissionsService {
       ? toDecimal(latestLedger.balanceAfter)
       : new Decimal(0);
 
-    const activeRate =
-      latestSetting?.dailyCommissionRate ??
-      approvedInvestments[0]?.dailyCommissionRate ??
-      '0.00';
+    const activeRate = agent?.agentCategory === AgentCategory.A
+      ? activeAPlan?.dailyCommissionRate ?? '0.00'
+      : latestSetting?.dailyCommissionRate ?? approvedInvestments[0]?.dailyCommissionRate ?? '0.00';
 
     return {
-      totalInvestment: formatMoney(totalInvestment),
+      totalInvestment: formatMoney(securityDeposit),
       dailyCommissionRate: formatMoney(activeRate),
       todaysCommission: formatMoney(todaysCommission),
       totalEarnedCommission: formatMoney(totalEarnedCommission),
@@ -272,6 +361,8 @@ export class CommissionsService {
     limit?: number;
     status?: CommissionStatus;
     agentId?: number;
+    dateFrom?: string;
+    dateTo?: string;
   }) {
     const page = Math.max(1, options?.page ?? 1);
     const limit = Math.min(100, Math.max(1, options?.limit ?? 20));
@@ -292,6 +383,8 @@ export class CommissionsService {
     if (options?.agentId) {
       qb.andWhere('comm.agentId = :agentId', { agentId: options.agentId });
     }
+    if (options?.dateFrom) qb.andWhere('comm.commissionDate >= :dateFrom', { dateFrom: options.dateFrom });
+    if (options?.dateTo) qb.andWhere('comm.commissionDate <= :dateTo', { dateTo: options.dateTo });
 
     const [items, total] = await qb.getManyAndCount();
     return {

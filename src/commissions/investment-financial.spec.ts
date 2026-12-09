@@ -23,6 +23,9 @@ const agentActor: AuthenticatedUser = {
 
 describe('Investment, Commission, Withdrawal & Transaction Limit Rules', () => {
   it('calculates daily commission using exact Decimal precision', () => {
+    expect(calculateDailyCommission(25000, 1)).toBe('250.00');
+    expect(calculateDailyCommission(10000, 0.5)).toBe('50.00');
+    expect(calculateDailyCommission(10000, 1)).toBe('100.00');
     expect(calculateDailyCommission(50000, 1.7)).toBe('850.00');
     expect(calculateDailyCommission('100000.00', '2.10')).toBe('2100.00');
     expect(calculateDailyCommission('33333.33', '1.50')).toBe('500.00');
@@ -66,7 +69,9 @@ describe('Investment, Commission, Withdrawal & Transaction Limit Rules', () => {
     it('computes remaining daily transaction limit accurately', async () => {
       const txService = new TransactionsService(
         {
-          find: vi.fn().mockResolvedValue([{ amount: '70000.00' }]),
+          find: vi.fn()
+            .mockResolvedValueOnce([{ amount: '70000.00', processedAt: new Date() }])
+            .mockResolvedValueOnce([]),
         } as any,
         {
           find: vi.fn().mockResolvedValue([{ amount: '100000.00', expiresAt: null }]),

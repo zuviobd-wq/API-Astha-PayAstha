@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import { RoleName } from '../common/enums/role-name.enum.js';
+import { AgentCategory } from '../common/enums/agent-category.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { UsersService } from './users.service.js';
@@ -75,6 +76,28 @@ describe('UsersService', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
+  it('requires a category when an administrator creates an agent', async () => {
+    const admin: AuthenticatedUser = {
+      id: 1,
+      email: 'admin@sky.com',
+      fullName: 'Admin',
+      roleId: 1,
+      roleName: RoleName.ADMIN,
+      status: UserStatus.ACTIVE,
+      sessionId: 's1',
+      permissions: [],
+    };
+    mockUserRepo.findOne.mockResolvedValue(null);
+    mockRoleRepo.findOne.mockResolvedValue({ id: 2, name: RoleName.AGENT });
+
+    await expect(service.createUser(admin, {
+      fullName: 'Agent One',
+      email: 'agent@sky.com',
+      password: 'Password@123',
+      role: RoleName.AGENT,
+    }, { ipAddress: '127.0.0.1', userAgent: 'Vitest' })).rejects.toThrow('Agent category must be selected');
+  });
+
   it('prevents deactivating the last active ADMIN account', async () => {
     const admin: AuthenticatedUser = {
       id: 1,
@@ -133,5 +156,56 @@ describe('UsersService', () => {
       name: 'Super Admin',
     });
     expect(profile.metadata.lastLoginIp).toBe('10.0.0.2');
+  });
+
+  it('updates an agent category and returns it in the profile', async () => {
+    const admin: AuthenticatedUser = {
+      id: 1,
+      email: 'admin@sky.com',
+      fullName: 'Admin',
+      roleId: 1,
+      roleName: RoleName.ADMIN,
+      status: UserStatus.ACTIVE,
+      sessionId: 's1',
+      permissions: [],
+    };
+    const agent = {
+      id: 4,
+      fullName: 'Agent One',
+      email: 'agent@sky.com',
+      phone: null,
+      profileImage: null,
+      nidNumber: null,
+      businessName: null,
+      address: null,
+      agentCategory: AgentCategory.B,
+      roleId: 2,
+      role: { id: 2, name: RoleName.AGENT },
+      status: UserStatus.ACTIVE,
+      isEmailVerified: true,
+      createdAt: new Date(),
+      createdBy: null,
+      createdIp: null,
+      updatedAt: new Date(),
+      updatedBy: null,
+      updatedIp: null,
+      lastLoginAt: null,
+      lastLoginIp: null,
+      lastLoginUserAgent: null,
+    };
+    mockUserRepo.findOne.mockResolvedValue(agent);
+    mockUserRepo.save.mockResolvedValue(agent);
+
+    const profile = await service.updateUser(admin, agent.id, { agentCategory: AgentCategory.A }, {
+      ipAddress: '127.0.0.1',
+      userAgent: 'Vitest',
+    });
+
+    expect(agent.agentCategory).toBe(AgentCategory.A);
+    expect(profile.agentCategory).toBe(AgentCategory.A);
+    expect(mockAuditLogsService.record).toHaveBeenCalledWith(expect.objectContaining({
+      oldValues: expect.objectContaining({ agentCategory: AgentCategory.B }),
+      newValues: expect.objectContaining({ agentCategory: AgentCategory.A }),
+    }));
   });
 });

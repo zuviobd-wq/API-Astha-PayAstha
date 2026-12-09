@@ -11,15 +11,17 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../common/decorators/permissions.decorator.js';
+import { Roles } from '../common/decorators/roles.decorator.js';
 import {
   MfsChannelCode,
   MfsTransactionStatus,
   MfsTransactionType,
 } from '../common/enums/investment.enum.js';
+import { RoleName } from '../common/enums/role-name.enum.js';
 import { PermissionsGuard } from '../common/guards/permissions.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
@@ -28,7 +30,11 @@ import {
   extractUserAgent,
 } from '../common/utils/request-metadata.util.js';
 import {
+  CreateAdminCashInDto,
   CreateMfsTransactionDto,
+  CreateAdminCashOutDto,
+  CreateAgentCashInRequestDto,
+  RejectAgentCashInRequestDto,
   UpdateMfsTransactionStatusDto,
   UpdatePaymentChannelDto,
   UpsertMfsCommissionSettingDto,
@@ -46,6 +52,7 @@ export class MfsCommissionsController {
   // ==================== AGENT ENDPOINTS ====================
 
   @Get('mfs/channels')
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')
   @ApiOperation({ summary: 'List active authorized MFS merchant channels' })
   async listActiveChannels() {
@@ -54,6 +61,7 @@ export class MfsCommissionsController {
   }
 
   @Get('mfs/summary')
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')
   @ApiOperation({
     summary: 'Get agent MFS transaction commission summary & daily limit',
@@ -64,6 +72,7 @@ export class MfsCommissionsController {
   }
 
   @Get('mfs/daily-limit')
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')
   @ApiOperation({ summary: 'Get agent MFS daily transaction limit status' })
   async getMyDailyLimit(@CurrentUser() user: AuthenticatedUser) {
@@ -72,6 +81,7 @@ export class MfsCommissionsController {
   }
 
   @Get('mfs/balance')
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')
   @ApiOperation({ summary: 'Get current and reserved agent account balance' })
   async getMyBalance(@CurrentUser() user: AuthenticatedUser) {
@@ -80,6 +90,7 @@ export class MfsCommissionsController {
   }
 
   @Post('mfs/transactions')
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.create')
   @ApiOperation({
     summary: 'Submit a new MFS Cash-In or Cash-Out transaction',
@@ -101,7 +112,95 @@ export class MfsCommissionsController {
     };
   }
 
+  @Post('agent/cash-in-requests')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.create')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Submit a Tier A Cash-in request with payment proof' })
+  async createAgentCashInRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateAgentCashInRequestDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.createAgentCashInRequest(user, dto, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Cash-in request submitted for review', data };
+  }
+
+  @Get('agent/cash-in-requests')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List the authenticated agent’s Cash-in requests' })
+  async listMyCashInRequests(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('status') status?: MfsTransactionStatus,
+    @Query('search') search?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.listTransactions({
+      agentId: user.id,
+      transactionType: MfsTransactionType.CASH_IN,
+      cashInRequestOnly: true,
+      status,
+      search,
+      dateFrom,
+      dateTo,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'Cash-in requests loaded', data };
+  }
+
+  @Get('agent/admin-balance-operations')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List admin balance operations awaiting this agent acknowledgement' })
+  async listMyAdminBalanceOperations(@CurrentUser() user: AuthenticatedUser) {
+    const data = await this.mfsService.listMyAdminBalanceOperations(user.id);
+    return { success: true, message: 'Admin balance operations loaded', data };
+  }
+
+  @Post('agent/admin-balance-operations/:id/acknowledge')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Acknowledge an admin balance operation without changing the balance again' })
+  async acknowledgeMyAdminBalanceOperation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.acknowledgeAdminBalanceOperation(user, id, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Admin balance operation acknowledged', data };
+  }
+
+  @Get('agent/notifications')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List notifications for the authenticated agent' })
+  async listMyNotifications(@CurrentUser() user: AuthenticatedUser, @Query('limit') limit?: string) {
+    const data = await this.mfsService.getAgentNotifications(user.id, limit ? Number(limit) : 50);
+    return { success: true, message: 'Agent notifications loaded', data };
+  }
+
+  @Patch('agent/notifications/:id/read')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Mark an owned agent notification as read' })
+  async markMyNotificationRead(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseIntPipe) id: number) {
+    const data = await this.mfsService.markAgentNotificationRead(user.id, id);
+    return { success: true, message: 'Notification marked read', data };
+  }
+
   @Get('mfs/transactions')
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')
   @ApiOperation({ summary: 'List authenticated agent MFS transactions' })
   async listMyTransactions(
@@ -110,6 +209,7 @@ export class MfsCommissionsController {
     @Query('channelCode') channelCode?: MfsChannelCode,
     @Query('transactionType') transactionType?: MfsTransactionType,
     @Query('status') status?: MfsTransactionStatus,
+    @Query('search') search?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
     @Query('page') page?: string,
@@ -121,6 +221,7 @@ export class MfsCommissionsController {
       channelCode,
       transactionType,
       status,
+      search,
       dateFrom,
       dateTo,
       page: page ? Number(page) : undefined,
@@ -130,6 +231,7 @@ export class MfsCommissionsController {
   }
 
   @Get('mfs/commissions')
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')
   @ApiOperation({ summary: 'List authenticated agent MFS transaction commissions' })
   async listMyCommissions(
@@ -155,7 +257,146 @@ export class MfsCommissionsController {
 
   // ==================== ADMIN ENDPOINTS ====================
 
+  @Get('admin/cash-in-requests')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: list agent Cash-in requests with verification details' })
+  async listAdminCashInRequests(
+    @Query('status') status?: MfsTransactionStatus,
+    @Query('agentId') agentId?: string,
+    @Query('categoryId') categoryId?: string,
+    @Query('paymentMethodId') paymentMethodId?: string,
+    @Query('search') search?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.listTransactions({
+      cashInRequestOnly: true,
+      transactionType: MfsTransactionType.CASH_IN,
+      status,
+      agentId: agentId ? Number(agentId) : undefined,
+      categoryId: categoryId ? Number(categoryId) : undefined,
+      paymentMethodId: paymentMethodId ? Number(paymentMethodId) : undefined,
+      search,
+      dateFrom,
+      dateTo,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'Cash-in requests loaded', data };
+  }
+
+  @Post('admin/cash-in-requests/:id/approve')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.verify')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Admin: approve a Tier A agent Cash-in request' })
+  async approveAgentCashInRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: VerifyMfsTransactionDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.approveAgentCashInRequest(user, id, dto, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Cash-in request approved and balance credited', data };
+  }
+
+  @Post('admin/cash-in-requests/:id/reject')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.verify')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Admin: reject a Cash-in request with a permanent reason' })
+  async rejectAgentCashInRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RejectAgentCashInRequestDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.rejectAgentCashInRequest(user, id, dto, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Cash-in request rejected', data };
+  }
+
+  @Get('admin/agents/:agentId/balance-summary')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: get agent profile and lifetime balance summary' })
+  async getAdminAgentBalanceSummary(@Param('agentId', ParseIntPipe) agentId: number) {
+    const data = await this.mfsService.getAdminAgentBalanceSummary(agentId);
+    return { success: true, message: 'Agent balance summary loaded', data };
+  }
+
+  @Post('admin/agents/:agentId/cash-out')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Admin: perform a Tier A Cash-out for an agent' })
+  async performAdminCashOut(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('agentId', ParseIntPipe) agentId: number,
+    @Body() dto: CreateAdminCashOutDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.performAdminCashOut(user, agentId, dto, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Cash-out processed and recorded', data };
+  }
+
+  @Post('admin/agents/:agentId/cash-in')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Admin: immediately credit an agent balance and request acknowledgement' })
+  async performAdminCashIn(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('agentId', ParseIntPipe) agentId: number,
+    @Body() dto: CreateAdminCashInDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.performAdminCashIn(user, agentId, dto, {
+      ipAddress: extractClientIp(req), userAgent: extractUserAgent(req),
+    });
+    return { success: true, message: 'Cash-in credited and sent to agent for acknowledgement', data };
+  }
+
+  @Get('admin/agents/:agentId/balance-cycle-history')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: inspect the agent’s lifetime balance cycle' })
+  async getAdminAgentBalanceCycleHistory(
+    @Param('agentId', ParseIntPipe) agentId: number,
+    @Query('categoryId') categoryId?: string,
+    @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('status') status?: MfsTransactionStatus,
+    @Query('paymentMethodId') paymentMethodId?: string,
+    @Query('search') search?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.getAdminAgentCycleHistory(agentId, {
+      categoryId: categoryId ? Number(categoryId) : undefined,
+      transactionType,
+      status,
+      paymentMethodId: paymentMethodId ? Number(paymentMethodId) : undefined,
+      search,
+      dateFrom,
+      dateTo,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'Agent balance cycle history loaded', data };
+  }
+
   @Get('admin/mfs/channels')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list all MFS payment channels' })
   async listAdminChannels() {
@@ -164,6 +405,7 @@ export class MfsCommissionsController {
   }
 
   @Patch('admin/mfs/channels/:id')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: update MFS payment channel' })
   async updateAdminChannel(
@@ -182,6 +424,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/settings')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list global & per-agent MFS settings' })
   async listAdminSettings() {
@@ -190,6 +433,7 @@ export class MfsCommissionsController {
   }
 
   @Put('admin/mfs/settings')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({
     summary: 'Admin: upsert global default or agent-specific MFS rates & limits',
@@ -208,6 +452,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/transactions')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list all agents MFS transactions with filters' })
   async listAdminTransactions(
@@ -236,6 +481,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/mfs/transactions/:id/verify')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.verify')
   @ApiOperation({
     summary:
@@ -261,6 +507,7 @@ export class MfsCommissionsController {
   }
 
   @Patch('admin/mfs/transactions/:id/status')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.verify')
   @ApiOperation({
     summary:
@@ -282,6 +529,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/commissions')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list all MFS transaction commissions' })
   async listAdminCommissions(
@@ -308,6 +556,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/reports')
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({
     summary:

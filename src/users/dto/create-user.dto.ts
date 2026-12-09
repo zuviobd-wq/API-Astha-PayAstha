@@ -11,9 +11,11 @@ import {
   MaxLength,
   MinLength,
   ValidateNested,
+  ValidateIf,
 } from 'class-validator';
 import { RoleName } from '../../common/enums/role-name.enum.js';
 import { UserStatus } from '../../common/enums/user-status.enum.js';
+import { AgentCategory } from '../../common/enums/agent-category.enum.js';
 import { UserPermissionAssignmentItemDto } from '../../permissions/dto/assign-permissions.dto.js';
 
 export const PASSWORD_MIN_LENGTH = 6;
@@ -70,6 +72,11 @@ export class CreateUserDto {
   @IsString()
   @MaxLength(500)
   address?: string;
+
+  @ApiPropertyOptional({ enum: AgentCategory, description: 'Required when creating an agent or star account' })
+  @ValidateIf((dto: CreateUserDto) => dto.role === RoleName.AGENT || dto.role === RoleName.STAR)
+  @IsEnum(AgentCategory)
+  agentCategory?: AgentCategory;
 
   @ApiProperty({ enum: RoleName, example: RoleName.EMPLOYEE })
   @IsEnum(RoleName)

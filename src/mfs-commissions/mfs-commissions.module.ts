@@ -1,11 +1,15 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
+import { Commission } from '../commissions/entities/commission.entity.js';
 import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
+import { Investment } from '../investments/entities/investment.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
+import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
 import { AgentBalance } from './entities/agent-balance.entity.js';
 import { AgentBalanceLedger } from './entities/agent-balance-ledger.entity.js';
+import { AgentNotification } from './entities/agent-notification.entity.js';
 import { Withdrawal } from '../withdrawals/entities/withdrawal.entity.js';
 import { MfsCommissionSetting } from './entities/mfs-commission-setting.entity.js';
 import { MfsTransaction } from './entities/mfs-transaction.entity.js';
@@ -23,12 +27,16 @@ import { MfsCommissionsService } from './mfs-commissions.service.js';
       MfsTransaction,
       TransactionVerification,
       TransactionCommission,
+      Commission,
       CommissionLedger,
+      Investment,
       Withdrawal,
       User,
       InvestmentPlan,
       AgentBalance,
       AgentBalanceLedger,
+      AgentNotification,
+      PaymentMethod,
     ]),
     AuditLogsModule,
   ],

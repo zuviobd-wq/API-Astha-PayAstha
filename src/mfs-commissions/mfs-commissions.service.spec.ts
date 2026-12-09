@@ -11,6 +11,8 @@ import {
   MfsTransactionType,
   MfsVerificationStatus,
 } from '../common/enums/investment.enum.js';
+import { AgentCategory } from '../common/enums/agent-category.enum.js';
+import { CategoryTier } from '../common/enums/category-tier.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { MfsCommissionsService } from './mfs-commissions.service.js';
 
@@ -35,6 +37,82 @@ const adminActor: AuthenticatedUser = {
 const meta = { ipAddress: '127.0.0.1', userAgent: 'vitest' };
 
 describe('MfsCommissionsService (Model B)', () => {
+  it('credits admin Cash-in immediately and records an acknowledgement request', async () => {
+    const agentBalance = { agentId: 2, balance: '100.00', reservedBalance: '0.00' };
+    const balanceLedgerSave = vi.fn(async (entry) => entry);
+    const auditSave = vi.fn(async (entry) => entry);
+    const manager = {
+      getRepository: (entity: { name: string }) => {
+        if (entity.name === 'User') return {
+          createQueryBuilder: () => ({
+            innerJoinAndSelect: () => ({
+              where: () => ({
+                andWhere: () => ({
+                  setLock: () => ({ getOne: vi.fn().mockResolvedValue({ id: 2, status: 'ACTIVE', agentCategory: AgentCategory.A, role: { name: 'AGENT' } }) }),
+                }),
+              }),
+            }),
+          }),
+        };
+        if (entity.name === 'InvestmentPlan') return { findOne: vi.fn().mockResolvedValue({ id: 4, categoryTier: CategoryTier.A, minAmount: '1.00', maxAmount: '50000.00' }) };
+        if (entity.name === 'MfsTransaction') return {
+          create: (value) => value,
+          save: vi.fn(async (value) => ({ id: 15, ...value })),
+          createQueryBuilder: () => ({
+            where: () => ({ andWhere: () => ({ andWhere: () => ({ getCount: vi.fn().mockResolvedValue(0) }) }) }),
+          }),
+        };
+        if (entity.name === 'AgentBalance') return {
+          createQueryBuilder: () => ({ setLock: () => ({ where: () => ({ getOne: vi.fn().mockResolvedValue(agentBalance) }) }) }),
+          save: vi.fn(async (value) => value),
+        };
+        if (entity.name === 'AgentBalanceLedger') return { create: (value) => value, save: balanceLedgerSave };
+        if (entity.name === 'AgentNotification') return { findOne: vi.fn().mockResolvedValue(null), create: (value) => value, save: vi.fn(async (value) => value) };
+        if (entity.name === 'AuditLog') return { create: (value) => value, save: auditSave };
+        return {};
+      },
+    };
+    const dataSource = { transaction: vi.fn(async (callback) => callback(manager)) };
+    const service = new MfsCommissionsService(
+      {} as never, {} as never, { findOne: vi.fn().mockResolvedValue(null) } as never,
+      {} as never, {} as never, {} as never, {} as never, dataSource as never, {} as never,
+    );
+
+    const result = await service.performAdminCashIn(adminActor, 2, {
+      categoryId: 4, amount: 5000, idempotencyKey: 'admin-cashin-1', notes: 'Top-up',
+    }, meta, new Date('2026-12-09T04:00:00Z'));
+
+    expect(result.status).toBe(MfsTransactionStatus.COMPLETED);
+    expect(result.requiresAgentAcknowledgement).toBe(true);
+    expect(result.balanceBefore).toBe('100.00');
+    expect(result.balanceAfter).toBe('5100.00');
+    expect(result.commissionRate).toBe('0.00');
+    expect(result.commissionAmount).toBe('0.00');
+    expect(balanceLedgerSave).toHaveBeenCalledWith(expect.objectContaining({ entryType: 'ADMIN_CASH_IN', balanceAfter: '5100.00' }));
+    expect(auditSave).toHaveBeenCalledWith(expect.objectContaining({ action: 'AGENT_CASH_IN_PROCESSED' }));
+  });
+
+  it('acknowledges an admin operation without applying another balance change', async () => {
+    const operation = { id: 15, agentId: agentActor.id, requiresAgentAcknowledgement: true, agentAcknowledgedAt: null };
+    const save = vi.fn(async (value) => value);
+    const repository = {
+      createQueryBuilder: () => ({ setLock: () => ({ where: () => ({ andWhere: () => ({ getOne: vi.fn().mockResolvedValue(operation) }) }) }) }),
+      save,
+    };
+    const notificationRepo = { findOne: vi.fn().mockResolvedValue(null), save: vi.fn() };
+    const auditRepo = { create: (value) => value, save: vi.fn(async (value) => value) };
+    const getRepository = vi.fn(() => repository);
+    const dataSource = { transaction: vi.fn(async (callback) => callback({ getRepository: (entity: { name: string }) => entity.name === 'AgentNotification' ? notificationRepo : entity.name === 'AuditLog' ? auditRepo : getRepository(entity) })) };
+    const service = new MfsCommissionsService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, dataSource as never, {} as never);
+
+    const result = await service.acknowledgeAdminBalanceOperation(agentActor, operation.id, meta, new Date('2026-12-09T04:00:00Z'));
+
+    expect(result.agentAcknowledgedAt).toEqual(new Date('2026-12-09T04:00:00Z'));
+    expect(save).toHaveBeenCalledOnce();
+    expect(getRepository).toHaveBeenCalledOnce();
+    expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({ action: 'ADMIN_BALANCE_OPERATION_ACKNOWLEDGED' }));
+  });
+
   it('enforces COMBINED daily limit atomically and rejects overflow', async () => {
     const channelRepo = {
       findOne: vi.fn().mockResolvedValue({
@@ -66,14 +144,20 @@ describe('MfsCommissionsService (Model B)', () => {
             if (entity.name === 'User') {
               return {
                 createQueryBuilder: () => ({
-                  setLock: () => ({
-                    where: () => ({ getOne: vi.fn().mockResolvedValue({ id: 2 }) }),
-                  }),
+                    innerJoinAndSelect: () => ({ setLock: () => ({
+                      where: () => ({ getOne: vi.fn().mockResolvedValue({ id: 2, status: 'ACTIVE', agentCategory: AgentCategory.B, role: { name: 'AGENT' } }) }),
+                    }) }),
                 }),
               };
             }
             if (entity.name === 'MfsCommissionSetting') {
               return { findOne: vi.fn().mockResolvedValue(setting) };
+            }
+            if (entity.name === 'InvestmentPlan') {
+              return { findOne: vi.fn().mockResolvedValue({ id: 4, categoryTier: CategoryTier.B, minAmount: '100.00', maxAmount: '50000.00', cashInRate: '1.00', cashOutRate: '0.50' }) };
+            }
+            if (entity.name === 'AgentBalance') {
+              return { createQueryBuilder: () => ({ setLock: () => ({ where: () => ({ getOne: vi.fn().mockResolvedValue({ balance: '100000.00', reservedBalance: '0.00' }) }) }) }) };
             }
             if (entity.name === 'MfsTransaction') {
               return {
@@ -122,6 +206,7 @@ describe('MfsCommissionsService (Model B)', () => {
         {
           channelCode: MfsChannelCode.BKASH,
           transactionType: MfsTransactionType.CASH_IN,
+          categoryId: 4,
           amount: 20000,
           externalReferenceId: 'BKS-001',
         },
@@ -171,6 +256,9 @@ describe('MfsCommissionsService (Model B)', () => {
       id: 10,
       transactionCode: 'MFS-10',
       agentId: 2,
+      categoryId: 4,
+      categoryTierSnapshot: 'B',
+      paymentMethodId: null,
       channelCode: MfsChannelCode.BKASH,
       transactionType: MfsTransactionType.CASH_IN,
       amount: '50000.00',
@@ -205,8 +293,21 @@ describe('MfsCommissionsService (Model B)', () => {
                 }),
               };
             }
+            if (entity.name === 'InvestmentPlan') {
+              return { findOne: vi.fn().mockResolvedValue({ id: 4, categoryTier: 'B' }) };
+            }
             if (entity.name === 'TransactionVerification') {
               return { create: (v: unknown) => v, save: verSave };
+            }
+            if (entity.name === 'AgentBalance') {
+              const balance = { agentId: 2, balance: '0.00', reservedBalance: '0.00' };
+              return {
+                createQueryBuilder: () => ({ setLock: () => ({ where: () => ({ getOne: vi.fn().mockResolvedValue(balance) }) }) }),
+                save: vi.fn(async (v) => v),
+              };
+            }
+            if (entity.name === 'AgentBalanceLedger') {
+              return { create: (v: unknown) => v, save: vi.fn(async (v) => v) };
             }
             if (entity.name === 'TransactionCommission') {
               return {

@@ -17,6 +17,7 @@ import {
 import { User } from '../../users/entities/user.entity.js';
 import { InvestmentPlan } from '../../investment-plans/entities/investment-plan.entity.js';
 import { PaymentChannel } from './payment-channel.entity.js';
+import { PaymentMethod } from '../../payment-methods/entities/payment-method.entity.js';
 
 @Entity('mfs_transactions')
 @Index('IDX_MFS_TX_AGENT_DATE_TYPE', ['agentId', 'transactionDate', 'transactionType'])
@@ -36,12 +37,19 @@ export class MfsTransaction {
   @JoinColumn({ name: 'agent_id' })
   agent: User;
 
-  @Column({ name: 'payment_channel_id', type: 'integer' })
-  paymentChannelId: number;
+  @Column({ name: 'payment_channel_id', type: 'integer', nullable: true })
+  paymentChannelId: number | null;
 
-  @ManyToOne(() => PaymentChannel, { onDelete: 'RESTRICT' })
+  @ManyToOne(() => PaymentChannel, { nullable: true, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'payment_channel_id' })
-  paymentChannel: PaymentChannel;
+  paymentChannel: PaymentChannel | null;
+
+  @Column({ name: 'payment_method_id', type: 'integer', nullable: true })
+  paymentMethodId: number | null;
+
+  @ManyToOne(() => PaymentMethod, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'payment_method_id' })
+  paymentMethod: PaymentMethod | null;
 
   @Column({ name: 'category_id', type: 'integer', nullable: true })
   categoryId: number | null;
@@ -50,8 +58,42 @@ export class MfsTransaction {
   @JoinColumn({ name: 'category_id' })
   category: InvestmentPlan | null;
 
+  @Column({ name: 'category_tier_snapshot', type: 'varchar', length: 1, nullable: true })
+  categoryTierSnapshot: string | null;
+
+  @Column({ name: 'sender_account_number', type: 'varchar', length: 80, nullable: true })
+  senderAccountNumber: string | null;
+
+  @Column({ name: 'payment_screenshot_url', type: 'varchar', length: 500, nullable: true })
+  paymentScreenshotUrl: string | null;
+
+  @Column({ name: 'performed_by_id', type: 'integer', nullable: true })
+  performedById: number | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'performed_by_id' })
+  performedBy: User | null;
+
+  @Column({ name: 'requires_agent_acknowledgement', type: 'boolean', default: false })
+  requiresAgentAcknowledgement: boolean;
+
+  @Column({ name: 'agent_acknowledged_at', type: 'timestamptz', nullable: true })
+  agentAcknowledgedAt: Date | null;
+
+  @Column({ name: 'cycle_number', type: 'integer', default: 0 })
+  cycleNumber: number;
+
+  @Column({ name: 'balance_before', type: 'numeric', precision: 14, scale: 2, nullable: true })
+  balanceBefore: string | null;
+
+  @Column({ name: 'balance_after', type: 'numeric', precision: 14, scale: 2, nullable: true })
+  balanceAfter: string | null;
+
+  @Column({ name: 'rejection_reason', type: 'text', nullable: true })
+  rejectionReason: string | null;
+
   @Column({ name: 'channel_code', type: 'varchar', length: 30 })
-  channelCode: MfsChannelCode;
+  channelCode: MfsChannelCode | string;
 
   @Column({ name: 'transaction_type', type: 'varchar', length: 20 })
   transactionType: MfsTransactionType;

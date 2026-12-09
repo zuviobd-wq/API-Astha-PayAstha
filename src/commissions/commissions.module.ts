@@ -3,6 +3,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { Investment } from '../investments/entities/investment.entity.js';
 import { User } from '../users/entities/user.entity.js';
+import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
+import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
 import { Withdrawal } from '../withdrawals/entities/withdrawal.entity.js';
 import { CommissionsController } from './commissions.controller.js';
 import { CommissionsService } from './commissions.service.js';
@@ -19,6 +21,8 @@ import { Commission } from './entities/commission.entity.js';
       Investment,
       Withdrawal,
       User,
+      InvestmentPlan,
+      AgentBalance,
     ]),
     AuditLogsModule,
   ],

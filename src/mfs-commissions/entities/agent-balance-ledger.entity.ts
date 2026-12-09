@@ -16,7 +16,9 @@ export type AgentBalanceEntryType =
   | 'CASH_OUT_SETTLEMENT'
   | 'CASH_OUT_RELEASE'
   | 'CASH_IN_REVERSAL'
-  | 'CASH_OUT_REVERSAL';
+  | 'CASH_OUT_REVERSAL'
+  | 'ADMIN_CASH_IN'
+  | 'ADMIN_CASH_OUT';
 
 @Entity('agent_balance_ledger')
 @Index('UQ_AGENT_BALANCE_LEDGER_TRANSACTION_TYPE', ['mfsTransactionId', 'entryType'], { unique: true })

@@ -8,6 +8,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUrl,
   Max,
   MaxLength,
   Min,
@@ -63,6 +64,116 @@ export class CreateMfsTransactionDto {
   @IsString()
   @MaxLength(150)
   idempotencyKey?: string;
+}
+
+export class CreateAgentCashInRequestDto {
+  @ApiProperty({ example: 4 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  categoryId: number;
+
+  @ApiProperty({ example: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  paymentMethodId: number;
+
+  @ApiProperty({ example: 5000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  amount: number;
+
+  @ApiProperty({ example: '017XXXXXXXX' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  senderAccountNumber: string;
+
+  @ApiProperty({ example: 'TRXID123456' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  externalReferenceId: string;
+
+  @ApiProperty({ example: 'https://i.ibb.co/payment-proof.png' })
+  @IsUrl({ protocols: ['https'], require_protocol: true })
+  @MaxLength(500)
+  paymentScreenshotUrl: string;
+
+  @ApiProperty({ example: 'cashin-request-uuid-1234' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  idempotencyKey: string;
+
+  @ApiPropertyOptional({ example: 'Payment sent from personal wallet.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class CreateAdminCashOutDto {
+  @ApiProperty({ example: 4 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  categoryId: number;
+
+  @ApiProperty({ example: 2000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  amount: number;
+
+  @ApiProperty({ example: 'admin-cashout-uuid-1234' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  idempotencyKey: string;
+
+  @ApiPropertyOptional({ example: 'Company settlement' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class CreateAdminCashInDto {
+  @ApiProperty({ example: 4 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  categoryId: number;
+
+  @ApiProperty({ example: 5000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(999999999999.99)
+  amount: number;
+
+  @ApiProperty({ example: 'admin-cashin-uuid-1234' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  idempotencyKey: string;
+
+  @ApiPropertyOptional({ example: 'Manual account top-up' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class RejectAgentCashInRequestDto {
+  @ApiProperty({ example: 'Payment reference could not be verified.' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason: string;
 }
 
 export class VerifyMfsTransactionDto {

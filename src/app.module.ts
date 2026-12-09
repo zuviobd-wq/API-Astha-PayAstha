@@ -8,6 +8,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
+import { AgentPaymentAccountsModule } from './agent-payment-accounts/agent-payment-accounts.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ContactInquiriesModule } from './contact-inquiries/contact-inquiries.module.js';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter.js';
@@ -58,6 +59,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PermissionsModule,
     SessionsModule,
     AuditLogsModule,
+    AgentPaymentAccountsModule,
     DashboardModule,
     InvestmentPlansModule,
     MfsCommissionsModule,

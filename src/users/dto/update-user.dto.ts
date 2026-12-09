@@ -7,6 +7,7 @@ import {
 } from 'class-validator';
 import { RoleName } from '../../common/enums/role-name.enum.js';
 import { UserStatus } from '../../common/enums/user-status.enum.js';
+import { AgentCategory } from '../../common/enums/agent-category.enum.js';
 
 export class UpdateUserDto {
   @ApiPropertyOptional({ example: 'Rahim Uddin' })
@@ -44,6 +45,11 @@ export class UpdateUserDto {
   @IsString()
   @MaxLength(500)
   address?: string | null;
+
+  @ApiPropertyOptional({ enum: AgentCategory })
+  @IsOptional()
+  @IsEnum(AgentCategory)
+  agentCategory?: AgentCategory;
 
   @ApiPropertyOptional({ enum: RoleName })
   @IsOptional()

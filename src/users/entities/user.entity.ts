@@ -11,6 +11,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { UserStatus } from '../../common/enums/user-status.enum.js';
+import { AgentCategory } from '../../common/enums/agent-category.enum.js';
 import { Role } from '../../roles/entities/role.entity.js';
 
 @Entity('users')
@@ -40,6 +41,9 @@ export class User {
 
   @Column({ name: 'business_name', type: 'varchar', length: 150, nullable: true })
   businessName: string | null;
+
+  @Column({ name: 'agent_category', type: 'varchar', length: 1, nullable: true })
+  agentCategory: AgentCategory | null;
 
   @Column({ type: 'text', nullable: true })
   address: string | null;

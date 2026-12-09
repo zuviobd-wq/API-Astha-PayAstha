@@ -55,13 +55,21 @@ export class CreateInvestmentPlanDto {
   @MaxLength(500)
   bannerImage?: string | null;
 
+  @ApiPropertyOptional({ example: 1, default: 1, description: 'Daily commission for Tier A categories' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  dailyCommissionRate?: number;
+
   @ApiPropertyOptional({ example: 1, default: 1 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
-  cashInRate: number;
+  cashInRate?: number;
 
   @ApiPropertyOptional({ example: 0.5, default: 0.5 })
   @IsOptional()
@@ -69,7 +77,7 @@ export class CreateInvestmentPlanDto {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
-  cashOutRate: number;
+  cashOutRate?: number;
 
   @ApiProperty({ example: 100 })
   @Type(() => Number)
@@ -139,6 +147,14 @@ export class UpdateInvestmentPlanDto {
   @IsString()
   @MaxLength(500)
   bannerImage?: string | null;
+
+  @ApiPropertyOptional({ description: 'Daily commission for Tier A categories' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  dailyCommissionRate?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
