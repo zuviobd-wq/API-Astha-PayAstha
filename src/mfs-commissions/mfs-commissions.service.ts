@@ -982,15 +982,6 @@ export class MfsCommissionsService {
       );
     }
 
-    const channel = await this.channelRepo.findOne({
-      where: { code: dto.channelCode, isActive: true },
-    });
-    if (!channel) {
-      throw new BadRequestException(
-        `Payment channel ${dto.channelCode} is not active or supported`,
-      );
-    }
-
     const requestAmount = toDecimal(dto.amount);
 
     let saved: MfsTransaction;
@@ -1027,6 +1018,10 @@ export class MfsCommissionsService {
       });
       if (!category) throw new BadRequestException('Selected category is not published');
       this.assertAgentCategory(agent, category);
+      const paymentMethod = await manager.getRepository(PaymentMethod).findOne({
+        where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+      });
+      if (!paymentMethod) throw new BadRequestException('Selected company payment method is not active');
       if (category.categoryTier === CategoryTier.A && dto.transactionType === MfsTransactionType.CASH_IN) {
         throw new BadRequestException('Tier A Cash-in requires payment proof; submit it as a Cash-in request');
       }
@@ -1117,9 +1112,9 @@ export class MfsCommissionsService {
           agentId: actor.id,
           categoryId: category.id,
           categoryTierSnapshot: category.categoryTier,
-          paymentChannelId: channel.id,
-          paymentMethodId: null,
-          channelCode: channel.code,
+          paymentChannelId: null,
+          paymentMethodId: paymentMethod.id,
+          channelCode: paymentMethod.methodName,
           transactionType: dto.transactionType,
           amount: formatMoney(requestAmount),
           externalReferenceId: extRef,
@@ -1788,7 +1783,7 @@ export class MfsCommissionsService {
       });
     }
     if (options.paymentMethodId) qb.andWhere('tx.paymentMethodId = :paymentMethodId', { paymentMethodId: options.paymentMethodId });
-    if (options.cashInRequestOnly) qb.andWhere('tx.paymentMethodId IS NOT NULL');
+    if (options.cashInRequestOnly) qb.andWhere("tx.categoryTierSnapshot = 'A'");
     if (options.search?.trim()) {
       qb.andWhere('(tx.transactionCode ILIKE :search OR tx.externalReferenceId ILIKE :search)', { search: `%${options.search.trim()}%` });
     }
@@ -1802,6 +1797,7 @@ export class MfsCommissionsService {
 
   async listTransactionCommissions(options: {
     agentId?: number;
+    paymentMethodId?: number;
     channelCode?: MfsChannelCode;
     transactionType?: MfsTransactionType;
     commissionRate?: number;
@@ -1825,6 +1821,9 @@ export class MfsCommissionsService {
 
     if (options.agentId) {
       qb.andWhere('tc.agentId = :agentId', { agentId: options.agentId });
+    }
+    if (options.paymentMethodId) {
+      qb.andWhere('tx.paymentMethodId = :paymentMethodId', { paymentMethodId: options.paymentMethodId });
     }
     if (options.channelCode) {
       qb.andWhere('tc.channelCode = :channelCode', {

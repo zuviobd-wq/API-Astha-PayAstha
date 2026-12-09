@@ -14,7 +14,6 @@ import {
   Min,
 } from 'class-validator';
 import {
-  MfsChannelCode,
   MfsLimitMode,
   MfsLimitResetPolicy,
   MfsTransactionStatus,
@@ -28,9 +27,11 @@ export class CreateMfsTransactionDto {
   @Min(1)
   categoryId: number;
 
-  @ApiProperty({ enum: MfsChannelCode, example: MfsChannelCode.BKASH })
-  @IsEnum(MfsChannelCode)
-  channelCode: MfsChannelCode;
+  @ApiProperty({ example: 1, description: 'Active company payment method selected for this transaction' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  paymentMethodId: number;
 
   @ApiProperty({ enum: MfsTransactionType, example: MfsTransactionType.CASH_IN })
   @IsEnum(MfsTransactionType)

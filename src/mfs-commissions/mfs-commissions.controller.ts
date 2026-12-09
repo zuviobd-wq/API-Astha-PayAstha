@@ -475,6 +475,7 @@ export class MfsCommissionsController {
   async listAdminTransactions(
     @Query('agentId') agentId?: string,
     @Query('categoryId') categoryId?: string,
+    @Query('paymentMethodId') paymentMethodId?: string,
     @Query('channelCode') channelCode?: MfsChannelCode,
     @Query('transactionType') transactionType?: MfsTransactionType,
     @Query('status') status?: MfsTransactionStatus,
@@ -486,6 +487,7 @@ export class MfsCommissionsController {
     const data = await this.mfsService.listTransactions({
       agentId: agentId ? Number(agentId) : undefined,
       categoryId: categoryId ? Number(categoryId) : undefined,
+      paymentMethodId: paymentMethodId ? Number(paymentMethodId) : undefined,
       channelCode,
       transactionType,
       status,
@@ -551,6 +553,7 @@ export class MfsCommissionsController {
   @ApiOperation({ summary: 'Admin: list all MFS transaction commissions' })
   async listAdminCommissions(
     @Query('agentId') agentId?: string,
+    @Query('paymentMethodId') paymentMethodId?: string,
     @Query('channelCode') channelCode?: MfsChannelCode,
     @Query('transactionType') transactionType?: MfsTransactionType,
     @Query('commissionRate') commissionRate?: string,
@@ -561,6 +564,7 @@ export class MfsCommissionsController {
   ) {
     const data = await this.mfsService.listTransactionCommissions({
       agentId: agentId ? Number(agentId) : undefined,
+      paymentMethodId: paymentMethodId ? Number(paymentMethodId) : undefined,
       channelCode,
       transactionType,
       commissionRate: commissionRate ? Number(commissionRate) : undefined,
