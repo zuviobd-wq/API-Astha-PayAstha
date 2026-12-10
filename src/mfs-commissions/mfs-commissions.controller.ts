@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   ParseIntPipe,
@@ -100,7 +101,6 @@ export class MfsCommissionsController {
 
   @Post('mfs/transactions')
   @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('mfs_transactions.create')
   @ApiOperation({
     summary: 'Submit a new MFS Cash-In or Cash-Out transaction',
   })
@@ -109,6 +109,12 @@ export class MfsCommissionsController {
     @Body() dto: CreateMfsTransactionDto,
     @Req() req: Request,
   ) {
+    const requiredPermission = dto.transactionType === MfsTransactionType.CASH_IN
+      ? 'mfs_transactions.cash_in.create'
+      : 'mfs_transactions.create';
+    if (!user.permissions.includes(requiredPermission)) {
+      throw new ForbiddenException('You do not have permission to submit this transaction type');
+    }
     const data = await this.mfsService.createAgentTransaction(
       user,
       dto,
@@ -123,7 +129,7 @@ export class MfsCommissionsController {
 
   @Post('agent/cash-in-requests')
   @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('mfs_transactions.create')
+  @RequirePermissions('mfs_transactions.cash_in.create')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Submit a Tier A Cash-in request with payment proof' })
   async createAgentCashInRequest(

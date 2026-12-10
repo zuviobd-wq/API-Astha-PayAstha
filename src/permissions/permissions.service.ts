@@ -41,7 +41,7 @@ export class PermissionsService {
   ) {}
 
   private userPermissionsCacheKey(userId: number): string {
-    return `perm:user:${userId}`;
+    return `perm:v2:user:${userId}`;
   }
 
   async invalidateUserPermissions(userId: number): Promise<void> {
@@ -336,7 +336,7 @@ export class PermissionsService {
       }
     });
 
-    await this.redisCache.delByPattern('perm:user:*');
+    await this.redisCache.delByPattern('perm:v2:user:*');
 
     const newKeys = permissions.map((p) => p.permissionKey).sort();
 

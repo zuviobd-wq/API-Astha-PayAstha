@@ -22,14 +22,12 @@ export class SecurityDepositsController {
 
   @Get('agent/security-deposit')
   @Roles(RoleName.AGENT)
-  @RequirePermissions('mfs_transactions.view')
   async context(@CurrentUser() user: AuthenticatedUser) {
     return { success: true, data: await this.service.agentContext(user.id) };
   }
 
   @Get('agent/security-deposit/history')
   @Roles(RoleName.AGENT)
-  @RequirePermissions('mfs_transactions.view')
   async history(@CurrentUser() user: AuthenticatedUser) {
     const data = await this.service.agentContext(user.id);
     return { success: true, data: data.history };
@@ -37,7 +35,6 @@ export class SecurityDepositsController {
 
   @Get('agent/security-deposit/returns')
   @Roles(RoleName.AGENT)
-  @RequirePermissions('mfs_transactions.view')
   async returnContext(@CurrentUser() user: AuthenticatedUser) {
     return { success: true, data: await this.service.agentReturnContext(user.id) };
   }
