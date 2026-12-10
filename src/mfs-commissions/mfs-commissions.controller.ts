@@ -71,6 +71,15 @@ export class MfsCommissionsController {
     return { success: true, message: 'MFS commission summary loaded', data };
   }
 
+  @Get('admin/dashboard-summary')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin dashboard lifetime transaction summary by category and agent' })
+  async getAdminDashboardSummary() {
+    const data = await this.mfsService.getAdminDashboardSummary();
+    return { success: true, message: 'Admin dashboard summary loaded', data };
+  }
+
   @Get('mfs/daily-limit')
   @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')

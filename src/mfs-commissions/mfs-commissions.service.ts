@@ -1648,6 +1648,8 @@ export class MfsCommissionsService {
     const lifetimeCashOut = transactions
       .filter((tx) => tx.status === MfsTransactionStatus.COMPLETED && tx.transactionType === MfsTransactionType.CASH_OUT)
       .reduce((sum, tx) => sum.plus(toDecimal(tx.amount)), new Decimal(0));
+    const completedCashInCount = transactions.filter((tx) => tx.status === MfsTransactionStatus.COMPLETED && tx.transactionType === MfsTransactionType.CASH_IN).length;
+    const completedCashOutCount = transactions.filter((tx) => tx.status === MfsTransactionStatus.COMPLETED && tx.transactionType === MfsTransactionType.CASH_OUT).length;
 
     const activeCommissions = commissions.filter(
       (c) => c.status !== CommissionStatus.REVERSED,
@@ -1711,6 +1713,10 @@ export class MfsCommissionsService {
       todaysCashOut: formatMoney(todaysCashOut),
       lifetimeCashIn: formatMoney(lifetimeCashIn),
       lifetimeCashOut: formatMoney(lifetimeCashOut),
+      lifetimeCashInCount: completedCashInCount,
+      lifetimeCashOutCount: completedCashOutCount,
+      lifetimeTransactionCount: transactions.length,
+      completedTransactionCount: completedCashInCount + completedCashOutCount,
       totalCommissionEarned: formatMoney(totalCommissionEarned),
       totalDailyVolume: formatMoney(todaysCashIn.plus(todaysCashOut)),
       todaysCashInCommission: formatMoney(todaysCashInCommission),
@@ -1726,6 +1732,61 @@ export class MfsCommissionsService {
       agentBalance,
       agentCategory: agent?.agentCategory ?? null,
       limitStatus,
+    };
+  }
+
+  async getAdminDashboardSummary() {
+    const totals = await this.txRepo.createQueryBuilder('tx')
+      .select('COUNT(tx.id)', 'transactionCount')
+      .addSelect("COUNT(tx.id) FILTER (WHERE tx.status = 'PENDING' OR tx.status = 'PROCESSING')", 'pendingCount')
+      .addSelect("COUNT(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN')", 'cashInCount')
+      .addSelect("COALESCE(SUM(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN'), 0)", 'cashInAmount')
+      .addSelect("COUNT(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT')", 'cashOutCount')
+      .addSelect("COALESCE(SUM(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT'), 0)", 'cashOutAmount')
+      .getRawOne();
+
+    const categoryRows = await this.txRepo.createQueryBuilder('tx')
+      .leftJoin('tx.category', 'category')
+      .select('tx.categoryId', 'categoryId')
+      .addSelect("COALESCE(category.name, 'Uncategorized')", 'categoryName')
+      .addSelect('COUNT(tx.id)', 'transactionCount')
+      .addSelect("COUNT(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN')", 'cashInCount')
+      .addSelect("COALESCE(SUM(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN'), 0)", 'cashInAmount')
+      .addSelect("COUNT(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT')", 'cashOutCount')
+      .addSelect("COALESCE(SUM(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT'), 0)", 'cashOutAmount')
+      .groupBy('tx.categoryId').addGroupBy('category.name').orderBy('COUNT(tx.id)', 'DESC').getRawMany();
+
+    const agentRows = await this.dataSource.getRepository(User).createQueryBuilder('agent')
+      .innerJoin('agent.role', 'role')
+      .leftJoin(MfsTransaction, 'tx', 'tx.agentId = agent.id')
+      .select('agent.id', 'agentId').addSelect('agent.fullName', 'agentName')
+      .addSelect('agent.agentCategory', 'agentCategory')
+      .addSelect('COUNT(tx.id)', 'transactionCount')
+      .addSelect("COUNT(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN')", 'cashInCount')
+      .addSelect("COALESCE(SUM(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN'), 0)", 'cashInAmount')
+      .addSelect("COUNT(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT')", 'cashOutCount')
+      .addSelect("COALESCE(SUM(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT'), 0)", 'cashOutAmount')
+      .groupBy('agent.id').addGroupBy('agent.fullName').addGroupBy('agent.agentCategory')
+      .where('role.name IN (:...agentRoles)', { agentRoles: [RoleName.AGENT, RoleName.STAR] })
+      .orderBy('COUNT(tx.id)', 'DESC').addOrderBy('agent.fullName', 'ASC').getRawMany();
+
+    const formatRows = (rows: Array<Record<string, unknown>>) => rows.map((row) => ({
+      ...row,
+      transactionCount: Number(row.transactionCount ?? 0),
+      cashInCount: Number(row.cashInCount ?? 0),
+      cashInAmount: formatMoney(String(row.cashInAmount ?? 0)),
+      cashOutCount: Number(row.cashOutCount ?? 0),
+      cashOutAmount: formatMoney(String(row.cashOutAmount ?? 0)),
+    }));
+    return {
+      totals: {
+        transactionCount: Number(totals?.transactionCount ?? 0),
+        pendingCount: Number(totals?.pendingCount ?? 0),
+        cashInCount: Number(totals?.cashInCount ?? 0), cashInAmount: formatMoney(totals?.cashInAmount ?? 0),
+        cashOutCount: Number(totals?.cashOutCount ?? 0), cashOutAmount: formatMoney(totals?.cashOutAmount ?? 0),
+      },
+      categories: formatRows(categoryRows),
+      agents: formatRows(agentRows),
     };
   }
 
