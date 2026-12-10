@@ -428,41 +428,42 @@ export class AuthService {
     const tokenHash = hashToken(refreshToken, this.refreshSecret);
     const expiresAt = new Date(Date.now() + this.refreshTtlMs);
 
-    await this.sessionsService.createSession({
-      userId: user.id,
-      sessionId,
-      tokenHash,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      deviceInfo: extractDeviceInfo(meta.userAgent),
-      expiresAt,
-    });
-
-    await this.userRepo.update(user.id, {
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-      lastLoginAt: new Date(),
-      lastLoginIp: meta.ipAddress,
-      lastLoginUserAgent: meta.userAgent,
-    });
+    await Promise.all([
+      this.sessionsService.createSession({
+        userId: user.id,
+        sessionId,
+        tokenHash,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        deviceInfo: extractDeviceInfo(meta.userAgent),
+        expiresAt,
+      }),
+      this.userRepo.update(user.id, {
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastLoginAt: new Date(),
+        lastLoginIp: meta.ipAddress,
+        lastLoginUserAgent: meta.userAgent,
+      }),
+    ]);
 
     const csrfToken = this.setAuthCookies(res, accessToken, refreshToken);
-    const permissions =
-      await this.permissionsService.getEffectivePermissionKeys(
+    const [permissions] = await Promise.all([
+      this.permissionsService.getEffectivePermissionKeys(
         user.id,
         user.roleId,
         user.role.name,
-      );
-
-    await this.auditLogsService.record({
-      actorUserId: user.id,
-      targetUserId: user.id,
-      action: 'LOGIN_SUCCESS',
-      module: 'auth',
-      description: `User ${user.email} logged in`,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-    });
+      ),
+      this.auditLogsService.record({
+        actorUserId: user.id,
+        targetUserId: user.id,
+        action: 'LOGIN_SUCCESS',
+        module: 'auth',
+        description: `User ${user.email} logged in`,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      }),
+    ]);
 
     return {
       csrfToken,
