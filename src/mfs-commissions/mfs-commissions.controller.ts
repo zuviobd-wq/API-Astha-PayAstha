@@ -9,11 +9,16 @@ import {
   Post,
   Put,
   Query,
+  Res,
   Req,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { BadRequestException } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../common/decorators/permissions.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -31,6 +36,9 @@ import {
   extractUserAgent,
 } from '../common/utils/request-metadata.util.js';
 import {
+  CreateMfsTransactionMessageDto,
+} from './dto/create-mfs-transaction-message.dto.js';
+import {
   CreateAdminCashInDto,
   CreateMfsTransactionDto,
   CreateAdminCashOutDto,
@@ -42,6 +50,12 @@ import {
   VerifyMfsTransactionDto,
 } from './dto/mfs-commission.dto.js';
 import { MfsCommissionsService } from './mfs-commissions.service.js';
+
+interface UploadedMfsImage {
+  buffer: Buffer;
+  mimetype: string;
+  originalname: string;
+}
 
 @ApiTags('MFS Transaction Commissions')
 @ApiBearerAuth()
@@ -361,6 +375,127 @@ export class MfsCommissionsController {
   async getAdminAgentBalanceSummary(@Param('agentId', ParseIntPipe) agentId: number) {
     const data = await this.mfsService.getAdminAgentBalanceSummary(agentId);
     return { success: true, message: 'Agent balance summary loaded', data };
+  }
+
+  @Get('admin/agents/search')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: search agents by profile or saved payment account' })
+  async searchAdminCashOperationAgents(@Query('search') search = '') {
+    const data = await this.mfsService.searchAdminCashOperationAgents(search);
+    return { success: true, message: 'Cash operation agents loaded', data };
+  }
+
+  @Get('admin/mfs/transactions/:transactionId/messages')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  async listAdminTransactionMessages(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('transactionId', ParseIntPipe) transactionId: number,
+  ) {
+    const data = await this.mfsService.listTransactionMessages(actor, transactionId);
+    return { success: true, data };
+  }
+
+  @Post('admin/mfs/transactions/:transactionId/messages')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiSecurity('csrf')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('attachment', {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+        callback(new BadRequestException('Attachment must be PNG, JPG, or WEBP.'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  async sendAdminTransactionMessage(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('transactionId', ParseIntPipe) transactionId: number,
+    @Body() dto: CreateMfsTransactionMessageDto,
+    @UploadedFile() file: UploadedMfsImage | undefined,
+  ) {
+    const data = await this.mfsService.sendTransactionMessage(actor, transactionId, dto, file);
+    return { success: true, message: 'Transaction message sent', data };
+  }
+
+  @Get('admin/mfs/transactions/:transactionId/messages/:messageId/attachment')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  async getAdminTransactionMessageAttachment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('transactionId', ParseIntPipe) transactionId: number,
+    @Param('messageId', ParseIntPipe) messageId: number,
+    @Res() response: Response,
+  ) {
+    const file = await this.mfsService.getTransactionMessageAttachment(actor, transactionId, messageId);
+    response.set({
+      'Content-Type': file.mimeType,
+      'Content-Length': file.buffer.length.toString(),
+      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.send(file.buffer);
+  }
+
+  @Get('agent/mfs/transactions/:transactionId/messages')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  async listAgentTransactionMessages(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('transactionId', ParseIntPipe) transactionId: number,
+  ) {
+    const data = await this.mfsService.listTransactionMessages(actor, transactionId);
+    return { success: true, data };
+  }
+
+  @Post('agent/mfs/transactions/:transactionId/messages')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiSecurity('csrf')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('attachment', {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+        callback(new BadRequestException('Attachment must be PNG, JPG, or WEBP.'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  async sendAgentTransactionMessage(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('transactionId', ParseIntPipe) transactionId: number,
+    @Body() dto: CreateMfsTransactionMessageDto,
+    @UploadedFile() file: UploadedMfsImage | undefined,
+  ) {
+    const data = await this.mfsService.sendTransactionMessage(actor, transactionId, dto, file);
+    return { success: true, message: 'Transaction message sent', data };
+  }
+
+  @Get('agent/mfs/transactions/:transactionId/messages/:messageId/attachment')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  async getAgentTransactionMessageAttachment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('transactionId', ParseIntPipe) transactionId: number,
+    @Param('messageId', ParseIntPipe) messageId: number,
+    @Res() response: Response,
+  ) {
+    const file = await this.mfsService.getTransactionMessageAttachment(actor, transactionId, messageId);
+    response.set({
+      'Content-Type': file.mimeType,
+      'Content-Length': file.buffer.length.toString(),
+      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.send(file.buffer);
   }
 
   @Post('admin/agents/:agentId/cash-out')

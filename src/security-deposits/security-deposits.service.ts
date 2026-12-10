@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
@@ -10,6 +10,14 @@ import { PaymentMethod } from '../payment-methods/entities/payment-method.entity
 import { AgentPaymentAccount } from '../agent-payment-accounts/agent-payment-accounts.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import { AgentNotification } from '../mfs-commissions/entities/agent-notification.entity.js';
+import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
+import { AgentBalanceLedger } from '../mfs-commissions/entities/agent-balance-ledger.entity.js';
+import { MfsTransaction } from '../mfs-commissions/entities/mfs-transaction.entity.js';
+import {
+  MfsTransactionStatus,
+  MfsTransactionType,
+  MfsVerificationStatus,
+} from '../common/enums/investment.enum.js';
 import type { CreateSecurityDepositPaymentDto } from './dto/security-deposit.dto.js';
 import type { CreateSecurityDepositReturnDto } from './dto/security-deposit-return.dto.js';
 import { SecurityDepositPayment, SecurityDepositStatus } from './entities/security-deposit-payment.entity.js';
@@ -26,16 +34,107 @@ export class SecurityDepositsService {
     private readonly audit: AuditLogsService,
   ) {}
 
+  private async recordDepositBalanceMovement(
+    manager: import('typeorm').EntityManager,
+    input: {
+      agentId: number;
+      amount: string;
+      direction: 'CREDIT' | 'DEBIT';
+      transactionCode: string;
+      externalReferenceId: string;
+      idempotencyKey: string;
+      description: string;
+      adminId: number;
+      categoryId?: number;
+      categoryTier?: string;
+      paymentMethodId?: number;
+      senderAccountNumber?: string;
+      paymentScreenshotUrl?: string;
+    },
+    now: Date,
+  ) {
+    const balances = manager.getRepository(AgentBalance);
+    await balances.createQueryBuilder()
+      .insert()
+      .values({ agentId: input.agentId, balance: '0.00', reservedBalance: '0.00' })
+      .orIgnore()
+      .execute();
+    const account = await balances.createQueryBuilder('balance')
+      .setLock('pessimistic_write')
+      .where('balance.agentId = :agentId', { agentId: input.agentId })
+      .getOne();
+    if (!account) throw new ConflictException('Could not lock the agent available balance');
+    const amount = new Decimal(input.amount);
+    const before = new Decimal(account.balance);
+    const after = input.direction === 'CREDIT' ? before.plus(amount) : before.minus(amount);
+    if (after.lt(0)) throw new ConflictException('Available balance changed; this security deposit movement cannot be completed');
+
+    const transactionType = input.direction === 'CREDIT'
+      ? MfsTransactionType.CASH_IN
+      : MfsTransactionType.CASH_OUT;
+    const transactions = manager.getRepository(MfsTransaction);
+    const transaction = await transactions.save(transactions.create({
+      transactionCode: input.transactionCode,
+      agentId: input.agentId,
+      categoryId: input.categoryId ?? null,
+      categoryTierSnapshot: input.categoryTier ?? null,
+      paymentChannelId: null,
+      paymentMethodId: input.paymentMethodId ?? null,
+      channelCode: 'ADMIN',
+      transactionType,
+      amount: amount.toFixed(2),
+      externalReferenceId: input.externalReferenceId,
+      customerReference: input.senderAccountNumber ?? null,
+      senderAccountNumber: input.senderAccountNumber ?? null,
+      paymentScreenshotUrl: input.paymentScreenshotUrl ?? null,
+      performedById: input.adminId,
+      requiresAgentAcknowledgement: false,
+      agentAcknowledgedAt: null,
+      cycleNumber: 0,
+      transactionDate: now,
+      verificationStatus: MfsVerificationStatus.VERIFIED,
+      status: MfsTransactionStatus.COMPLETED,
+      commissionRate: '0.00',
+      commissionAmount: '0.00',
+      commissionGenerated: false,
+      verifiedById: input.adminId,
+      verifiedAt: now,
+      notes: input.description,
+      rejectionReason: null,
+      balanceBefore: before.toFixed(2),
+      balanceAfter: after.toFixed(2),
+      idempotencyKey: input.idempotencyKey,
+    }));
+
+    account.balance = after.toFixed(2);
+    await balances.save(account);
+    await manager.getRepository(AgentBalanceLedger).save(
+      manager.getRepository(AgentBalanceLedger).create({
+        agentId: input.agentId,
+        mfsTransactionId: transaction.id,
+        entryType: input.direction === 'CREDIT' ? 'ADMIN_CASH_IN' : 'ADMIN_CASH_OUT',
+        amount: amount.toFixed(2),
+        balanceBefore: before.toFixed(2),
+        balanceAfter: after.toFixed(2),
+        reservedBefore: account.reservedBalance,
+        reservedAfter: account.reservedBalance,
+        description: input.description,
+      }),
+    );
+    return transaction;
+  }
+
   async agentContext(agentId: number) {
     const agent = await this.users.findOne({ where: { id: agentId, deletedAt: IsNull() } });
     if (!agent || !agent.agentCategoryId) throw new NotFoundException('Agent category not found');
     const category = await this.plans.findOne({ where: { id: agent.agentCategoryId, deletedAt: IsNull() } });
     if (!category) throw new NotFoundException('Agent category not found');
-    const [methods, history] = await Promise.all([
+    const [methods, history, agentBalance] = await Promise.all([
       this.paymentMethods.find({ where: { status: PlanStatus.ACTIVE, deletedAt: IsNull() }, order: { createdAt: 'DESC' } }),
       this.payments.find({ where: { agentId }, order: { createdAt: 'DESC' } }),
+      this.dataSource.getRepository(AgentBalance).findOne({ where: { agentId } }),
     ]);
-    return { category: { id: category.id, name: category.name, categoryTier: category.categoryTier, description: category.fullDescription || category.description, securityDepositAmount: category.securityDepositAmount, dailyCommissionRate: category.dailyCommissionRate, cashInRate: category.cashInRate, cashOutRate: category.cashOutRate }, approved: agent.securityDepositApprovedAt !== null, securityDepositAmount: agent.securityDepositAmount, paymentMethods: methods, history };
+    return { category: { id: category.id, name: category.name, categoryTier: category.categoryTier, description: category.fullDescription || category.description, securityDepositAmount: category.securityDepositAmount, dailyCommissionRate: category.dailyCommissionRate, cashInRate: category.cashInRate, cashOutRate: category.cashOutRate }, approved: agent.securityDepositApprovedAt !== null, securityDepositAmount: agent.securityDepositAmount, availableBalance: agentBalance?.balance ?? '0.00', paymentMethods: methods, history };
   }
 
   async create(agentId: number, dto: CreateSecurityDepositPaymentDto) {
@@ -87,14 +186,19 @@ export class SecurityDepositsService {
   async agentReturnContext(agentId: number) {
     const agent = await this.users.findOne({ where: { id: agentId, deletedAt: IsNull() } });
     if (!agent) throw new NotFoundException('Agent not found');
-    const requests = await this.dataSource.getRepository(SecurityDepositReturn).find({ where: { agentId }, order: { createdAt: 'DESC', id: 'DESC' } });
+    const [requests, balance] = await Promise.all([
+      this.dataSource.getRepository(SecurityDepositReturn).find({ where: { agentId }, order: { createdAt: 'DESC', id: 'DESC' } }),
+      this.dataSource.getRepository(AgentBalance).findOne({ where: { agentId } }),
+    ]);
     const pending = requests.filter(request => request.status === SecurityDepositReturnStatus.PENDING)
       .reduce((total, request) => total.plus(request.amount), new Decimal(0));
     const deposit = new Decimal(agent.securityDepositAmount ?? 0);
+    const balanceAvailable = Decimal.max(0, new Decimal(balance?.balance ?? 0));
     return {
       securityDepositAmount: deposit.toFixed(2),
+      availableBalance: new Decimal(balance?.balance ?? 0).toFixed(2),
       pendingReturnAmount: pending.toFixed(2),
-      availableForReturn: Decimal.max(0, deposit.minus(pending)).toFixed(2),
+      availableForReturn: Decimal.max(0, Decimal.min(deposit, balanceAvailable).minus(pending)).toFixed(2),
       requests,
     };
   }
@@ -118,7 +222,9 @@ export class SecurityDepositsService {
       }
       const requests = await manager.getRepository(SecurityDepositReturn).find({ where: { agentId, status: SecurityDepositReturnStatus.PENDING } });
       const pending = requests.reduce((total, request) => total.plus(request.amount), new Decimal(0));
-      const available = new Decimal(agent.securityDepositAmount).minus(pending);
+      const balance = await manager.getRepository(AgentBalance).findOne({ where: { agentId } });
+      const balanceAvailable = Decimal.max(0, new Decimal(balance?.balance ?? 0));
+      const available = Decimal.max(0, Decimal.min(new Decimal(agent.securityDepositAmount), balanceAvailable).minus(pending));
       const amount = new Decimal(dto.amount);
       if (!amount.isFinite() || amount.lte(0) || amount.decimalPlaces() > 2) throw new BadRequestException('Enter a valid return amount');
       if (amount.gt(available)) throw new BadRequestException(`Requested amount exceeds security deposit available for return (৳${available.toFixed(2)})`);
@@ -155,11 +261,21 @@ export class SecurityDepositsService {
   }
 
   async listAdminDepositBalances() {
-    return this.users.createQueryBuilder('u').innerJoinAndSelect('u.role', 'role')
+    const agents = await this.users.createQueryBuilder('u').innerJoinAndSelect('u.role', 'role')
       .where('u.deletedAt IS NULL').andWhere('role.name IN (:...roles)', { roles: ['AGENT', 'STAR'] })
       .andWhere('u.securityDepositAmount IS NOT NULL').orderBy('u.fullName', 'ASC')
       .select(['u.id', 'u.fullName', 'u.email', 'u.phone', 'u.agentCategory', 'u.securityDepositAmount', 'u.securityDepositApprovedAt'])
       .getMany();
+    const balances = agents.length
+      ? await this.dataSource.getRepository(AgentBalance).find({
+          where: { agentId: In(agents.map(agent => agent.id)) },
+        })
+      : [];
+    const availableByAgent = new Map(balances.map(balance => [balance.agentId, balance.balance]));
+    return agents.map(agent => ({
+      ...agent,
+      availableBalance: availableByAgent.get(agent.id) ?? '0.00',
+    }));
   }
 
   async reviewReturn(admin: AuthenticatedUser, id: number, decision: 'approve' | 'reject', remarks?: string) {
@@ -179,6 +295,17 @@ export class SecurityDepositsService {
         agent.securityDepositAmount = balance.minus(amount).toFixed(2);
         if (new Decimal(agent.securityDepositAmount).lte(0)) agent.securityDepositApprovedAt = null;
         await users.save(agent);
+        const now = new Date();
+        await this.recordDepositBalanceMovement(manager, {
+          agentId: request.agentId,
+          amount: amount.toFixed(2),
+          direction: 'DEBIT',
+          transactionCode: `SDR-${request.id}`,
+          externalReferenceId: `SECURITY-DEPOSIT-RETURN-${request.id}`,
+          idempotencyKey: `SECURITY-DEPOSIT-RETURN-${request.id}`,
+          description: `Approved security deposit return #${request.id}`,
+          adminId: admin.id,
+        }, now);
         request.status = SecurityDepositReturnStatus.APPROVED;
       } else {
         request.status = SecurityDepositReturnStatus.REJECTED;
@@ -202,6 +329,7 @@ export class SecurityDepositsService {
       if (payment.status !== SecurityDepositStatus.PENDING) throw new ConflictException('Payment request has already been reviewed');
       const agent = await users.createQueryBuilder('u').setLock('pessimistic_write').where('u.id = :id', { id: payment.agentId }).getOne();
       if (!agent) throw new NotFoundException('Agent not found');
+      let availableBalance: string | null = null;
       if (decision === 'approve') {
         payment.status = SecurityDepositStatus.APPROVED;
         agent.securityDepositAmount = new Decimal(agent.securityDepositAmount ?? 0).plus(payment.amount).toFixed(2);
@@ -217,7 +345,25 @@ export class SecurityDepositsService {
       payment.reviewedBy = admin.id;
       payment.reviewedAt = new Date();
       const saved = await repo.save(payment);
-      await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} deposit was approved and added to your security deposit balance of ৳${agent.securityDepositAmount}. Agent services are available.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
+      if (decision === 'approve') {
+        const balanceMovement = await this.recordDepositBalanceMovement(manager, {
+          agentId: agent.id,
+          amount: saved.amount,
+          direction: 'CREDIT',
+          transactionCode: `SD-${saved.id}`,
+          externalReferenceId: `SECURITY-DEPOSIT-${saved.id}`,
+          idempotencyKey: `SECURITY-DEPOSIT-${saved.id}`,
+          description: `Approved security deposit #${saved.id} credited to agent available balance`,
+          adminId: admin.id,
+          categoryId: saved.categoryId,
+          categoryTier: saved.categoryTier,
+          paymentMethodId: saved.paymentMethodId,
+          senderAccountNumber: saved.senderAccountNumber,
+          paymentScreenshotUrl: saved.proofImageUrl,
+        }, saved.reviewedAt ?? new Date());
+        availableBalance = balanceMovement.balanceAfter;
+      }
+      await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} deposit was added to available balance. Available balance: ৳${availableBalance}; security deposit limit: ৳${agent.securityDepositAmount}.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
       return { payment: saved, agentId: agent.id };
     });
 

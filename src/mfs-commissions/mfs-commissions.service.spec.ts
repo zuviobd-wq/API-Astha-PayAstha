@@ -37,6 +37,37 @@ const adminActor: AuthenticatedUser = {
 const meta = { ipAddress: '127.0.0.1', userAgent: 'vitest' };
 
 describe('MfsCommissionsService (Model B)', () => {
+  it('rejects empty or invalid-image transaction messages before saving', async () => {
+    const transaction = { transaction: vi.fn() };
+    const service = new MfsCommissionsService(
+      {} as never, {} as never, {} as never, {} as never, {} as never,
+      {} as never, {} as never, transaction as never, {} as never,
+    );
+
+    await expect(service.sendTransactionMessage(agentActor, 15, {})).rejects.toThrow(
+      'Enter a message or attach an image.',
+    );
+    await expect(service.sendTransactionMessage(
+      agentActor,
+      15,
+      { content: 'Payment sent' },
+      { buffer: Buffer.from('not an image'), mimetype: 'image/png', originalname: 'proof.png' },
+    )).rejects.toThrow('Attachment must be a valid PNG, JPG, or WEBP image.');
+    expect(transaction.transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not expose another agent’s transaction conversation', async () => {
+    const txRepo = { findOne: vi.fn().mockResolvedValue({ id: 15, agentId: 99 }) };
+    const service = new MfsCommissionsService(
+      {} as never, {} as never, txRepo as never, {} as never, {} as never,
+      {} as never, {} as never, {} as never, {} as never,
+    );
+
+    await expect(service.listTransactionMessages(agentActor, 15)).rejects.toThrow(
+      'Transaction not found',
+    );
+  });
+
   it('credits admin Cash-in immediately and records an acknowledgement request', async () => {
     const agentBalance = { agentId: 2, balance: '100.00', reservedBalance: '0.00' };
     const balanceLedgerSave = vi.fn(async (entry) => entry);
@@ -48,7 +79,7 @@ describe('MfsCommissionsService (Model B)', () => {
             innerJoinAndSelect: () => ({
               where: () => ({
                 andWhere: () => ({
-                  setLock: () => ({ getOne: vi.fn().mockResolvedValue({ id: 2, status: 'ACTIVE', agentCategory: AgentCategory.A, role: { name: 'AGENT' } }) }),
+                  setLock: () => ({ getOne: vi.fn().mockResolvedValue({ id: 2, status: 'ACTIVE', agentCategory: AgentCategory.A, agentCategoryId: 4, securityDepositAmount: '5100.00', securityDepositApprovedAt: new Date('2026-12-01T00:00:00.000Z'), role: { name: 'AGENT' } }) }),
                 }),
               }),
             }),
@@ -90,6 +121,74 @@ describe('MfsCommissionsService (Model B)', () => {
     expect(result.commissionAmount).toBe('0.00');
     expect(balanceLedgerSave).toHaveBeenCalledWith(expect.objectContaining({ entryType: 'ADMIN_CASH_IN', balanceAfter: '5100.00' }));
     expect(auditSave).toHaveBeenCalledWith(expect.objectContaining({ action: 'AGENT_CASH_IN_PROCESSED' }));
+  });
+
+  it('rejects admin Cash-in above the remaining security-deposit limit', async () => {
+    const txRepo = { findOne: vi.fn().mockResolvedValue(null) };
+    const userQuery = {
+      innerJoinAndSelect: () => ({
+        where: () => ({
+          andWhere: () => ({
+            setLock: () => ({
+              getOne: vi.fn().mockResolvedValue({
+                id: 2,
+                status: 'ACTIVE',
+                agentCategory: AgentCategory.A,
+                agentCategoryId: 4,
+                securityDepositAmount: '20000.00',
+                securityDepositApprovedAt: new Date(),
+                role: { name: 'AGENT' },
+              }),
+            }),
+          }),
+        }),
+      }),
+    };
+    const mfsTransactions = {
+      create: (value) => value,
+      save: vi.fn(async (value) => ({ id: 22, ...value })),
+      createQueryBuilder: () => ({
+        where: () => ({
+          andWhere: () => ({
+            andWhere: () => ({ getCount: vi.fn().mockResolvedValue(0) }),
+          }),
+        }),
+      }),
+    };
+    const balanceQuery = {
+      setLock: () => ({
+        where: () => ({ getOne: vi.fn().mockResolvedValue({ agentId: 2, balance: '1000.00', reservedBalance: '0.00' }) }),
+      }),
+    };
+    const manager = {
+      getRepository: (entity: { name: string }) => {
+        if (entity.name === 'User') return { createQueryBuilder: () => userQuery };
+        if (entity.name === 'InvestmentPlan') return {
+          findOne: vi.fn().mockResolvedValue({
+            id: 4,
+            categoryTier: CategoryTier.A,
+            minAmount: '1.00',
+            maxAmount: '50000.00',
+            cashInRate: '0.00',
+          }),
+        };
+        if (entity.name === 'MfsTransaction') return mfsTransactions;
+        if (entity.name === 'AgentBalance') return { createQueryBuilder: () => balanceQuery };
+        return {};
+      },
+    };
+    const dataSource = { transaction: vi.fn(async (callback) => callback(manager)) };
+    const service = new MfsCommissionsService(
+      {} as never, {} as never, txRepo as never, {} as never, {} as never,
+      {} as never, {} as never, dataSource as never, {} as never,
+    );
+
+    await expect(service.performAdminCashIn(adminActor, 2, {
+      categoryId: 4,
+      amount: 19001,
+      idempotencyKey: 'cash-in-over-limit',
+    }, meta)).rejects.toThrow('Maximum cash-in: ৳19000.00');
+    expect(mfsTransactions.save).toHaveBeenCalledOnce();
   });
 
   it('acknowledges an admin operation without applying another balance change', async () => {

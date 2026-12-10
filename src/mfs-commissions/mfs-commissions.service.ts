@@ -7,7 +7,7 @@ import {
 import { randomInt, randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, Not, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { AuditLog } from '../audit-logs/entities/audit-log.entity.js';
 import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
@@ -39,6 +39,7 @@ import {
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import { User } from '../users/entities/user.entity.js';
 import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
+import { AgentPaymentAccount } from '../agent-payment-accounts/agent-payment-accounts.entity.js';
 import { Withdrawal } from '../withdrawals/entities/withdrawal.entity.js';
 import { assertSecurityDepositApproved } from '../security-deposits/security-deposit-access.js';
 import type {
@@ -57,9 +58,18 @@ import { AgentBalance } from './entities/agent-balance.entity.js';
 import { AgentBalanceLedger, type AgentBalanceEntryType } from './entities/agent-balance-ledger.entity.js';
 import { AgentNotification } from './entities/agent-notification.entity.js';
 import { MfsTransaction } from './entities/mfs-transaction.entity.js';
+import { MfsTransactionMessage } from './entities/mfs-transaction-message.entity.js';
 import { PaymentChannel } from './entities/payment-channel.entity.js';
 import { TransactionCommission } from './entities/transaction-commission.entity.js';
 import { TransactionVerification } from './entities/transaction-verification.entity.js';
+import type { CreateMfsTransactionMessageDto } from './dto/create-mfs-transaction-message.dto.js';
+import { basename } from 'node:path';
+
+interface TransactionMessageFile {
+  buffer: Buffer;
+  mimetype: string;
+  originalname: string;
+}
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
@@ -554,6 +564,11 @@ export class MfsCommissionsService {
         if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
           throw new BadRequestException(`Amount must be between ৳${formatMoney(category.minAmount)} and ৳${formatMoney(category.maxAmount)}`);
         }
+        const depositLimit = toDecimal(agent.securityDepositAmount ?? 0);
+        if (!agent.securityDepositApprovedAt || depositLimit.lte(0)) {
+          throw new BadRequestException('Agent must have an approved security deposit before cash-in.');
+        }
+
         const commissionRate = agent.agentCategory === AgentCategory.B ? category.cashInRate : '0.00';
         const commissionAmount = agent.agentCategory === AgentCategory.B
           ? calculateDailyCommission(amount, commissionRate)
@@ -594,6 +609,13 @@ export class MfsCommissionsService {
           idempotencyKey,
         }));
 
+        const balance = await this.lockAgentBalance(manager, agentId);
+        const cashInCapacity = Decimal.max(0, depositLimit.minus(toDecimal(balance.balance)));
+        if (amount.gt(cashInCapacity)) {
+          throw new BadRequestException(
+            `Cash-in exceeds the available security-deposit limit. Maximum cash-in: ৳${formatMoney(cashInCapacity)}`,
+          );
+        }
         await this.applyBalanceChange(manager, tx, 'ADMIN_CASH_IN', amount, new Decimal(0), `Admin cash-in ${tx.transactionCode}`);
         if (agent.agentCategory === AgentCategory.B) await this.creditTransactionCommission(manager, tx);
         await this.createAgentNotification(
@@ -696,6 +718,162 @@ export class MfsCommissionsService {
       totalCommission: formatMoney(toDecimal(commissions?.total ?? 0).plus(toDecimal(dailyCommissions?.total ?? 0))),
       transactionCount,
     };
+  }
+
+  async searchAdminCashOperationAgents(search: string) {
+    const term = search.trim();
+    if (term.length < 2) return [];
+
+    return this.dataSource
+      .getRepository(User)
+      .createQueryBuilder('agent')
+      .innerJoin('agent.role', 'role')
+      .leftJoin(
+        AgentPaymentAccount,
+        'paymentAccount',
+        'paymentAccount.agentId = agent.id AND paymentAccount.deletedAt IS NULL',
+      )
+      .where('role.name IN (:...roles)', {
+        roles: [RoleName.AGENT, RoleName.STAR],
+      })
+      .andWhere(
+        '(agent.fullName ILIKE :term OR agent.email ILIKE :term OR agent.phone ILIKE :term OR paymentAccount.accountNumber ILIKE :term OR paymentAccount.accountHolderName ILIKE :term)',
+        { term: `%${term}%` },
+      )
+      .select([
+        'agent.id',
+        'agent.fullName',
+        'agent.email',
+        'agent.phone',
+        'agent.status',
+        'agent.agentCategory',
+        'agent.profileImage',
+      ])
+      .distinct(true)
+      .orderBy('agent.fullName', 'ASC')
+      .take(30)
+      .getMany();
+  }
+
+  private async getAccessibleTransaction(actor: AuthenticatedUser, transactionId: number) {
+    const transaction = await this.txRepo.findOne({ where: { id: transactionId } });
+    if (!transaction || (actor.roleName !== RoleName.ADMIN && transaction.agentId !== actor.id)) {
+      throw new NotFoundException('Transaction not found');
+    }
+    return transaction;
+  }
+
+  async listTransactionMessages(actor: AuthenticatedUser, transactionId: number) {
+    await this.getAccessibleTransaction(actor, transactionId);
+    const repo = this.dataSource.getRepository(MfsTransactionMessage);
+    await repo.update(
+      { transactionId, senderRole: Not(actor.roleName), readAt: IsNull() },
+      { readAt: new Date() },
+    );
+    const messages = await repo.find({
+      where: { transactionId },
+      order: { createdAt: 'ASC', id: 'ASC' },
+      take: 100,
+    });
+    return messages.map(({ attachmentData: _attachmentData, ...message }) => ({
+      ...message,
+      attachmentUrl: message.attachmentMimeType
+        ? `/api/v1/${actor.roleName === RoleName.ADMIN ? 'admin' : 'agent'}/mfs/transactions/${transactionId}/messages/${message.id}/attachment`
+        : null,
+    }));
+  }
+
+  async sendTransactionMessage(
+    actor: AuthenticatedUser,
+    transactionId: number,
+    dto: CreateMfsTransactionMessageDto,
+    file?: TransactionMessageFile,
+  ) {
+    const content = dto.content?.trim() ?? '';
+    if (!content && !file) {
+      throw new BadRequestException('Enter a message or attach an image.');
+    }
+    if (file && !this.isValidTransactionMessageImage(file)) {
+      throw new BadRequestException('Attachment must be a valid PNG, JPG, or WEBP image.');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const transaction = await this.getAccessibleTransaction(actor, transactionId);
+      const messageRepo = manager.getRepository(MfsTransactionMessage);
+      const message = await messageRepo.save(messageRepo.create({
+        transactionId,
+        senderId: actor.id,
+        senderName: actor.fullName,
+        senderRole: actor.roleName,
+        content: content || null,
+        attachmentData: file?.buffer ?? null,
+        attachmentMimeType: file?.mimetype ?? null,
+        attachmentFileName: file ? basename(file.originalname).replace(/[^\w.-]/g, '_').slice(0, 255) : null,
+        readAt: null,
+      }));
+
+      if (actor.roleName === RoleName.ADMIN) {
+        const notificationRepo = manager.getRepository(AgentNotification);
+        const notification = await notificationRepo.findOne({
+          where: { mfsTransactionId: transactionId, notificationType: 'TRANSACTION_CHAT' },
+        });
+        const preview = content || 'An image was attached to your transaction conversation.';
+        const notificationData = {
+          agentId: transaction.agentId,
+          mfsTransactionId: transactionId,
+          notificationType: 'TRANSACTION_CHAT',
+          title: 'New transaction message',
+          message: `${transaction.transactionCode}: ${preview.slice(0, 300)}`,
+          isRead: false,
+        };
+        if (notification) {
+          Object.assign(notification, notificationData);
+          await notificationRepo.save(notification);
+        } else {
+          await notificationRepo.save(notificationRepo.create(notificationData));
+        }
+      }
+
+      return {
+        ...message,
+        attachmentData: undefined,
+        attachmentUrl: file
+          ? `/api/v1/${actor.roleName === RoleName.ADMIN ? 'admin' : 'agent'}/mfs/transactions/${transactionId}/messages/${message.id}/attachment`
+          : null,
+      };
+    });
+  }
+
+  async getTransactionMessageAttachment(
+    actor: AuthenticatedUser,
+    transactionId: number,
+    messageId: number,
+  ) {
+    await this.getAccessibleTransaction(actor, transactionId);
+    const message = await this.dataSource
+      .getRepository(MfsTransactionMessage)
+      .createQueryBuilder('message')
+      .addSelect('message.attachmentData')
+      .where('message.id = :messageId', { messageId })
+      .andWhere('message.transactionId = :transactionId', { transactionId })
+      .getOne();
+    if (!message?.attachmentData || !message.attachmentMimeType) {
+      throw new NotFoundException('Transaction attachment not found');
+    }
+    return {
+      buffer: message.attachmentData,
+      mimeType: message.attachmentMimeType,
+      fileName: message.attachmentFileName ?? 'transaction-attachment',
+    };
+  }
+
+  private isValidTransactionMessageImage(file: TransactionMessageFile) {
+    const { buffer, mimetype } = file;
+    return (
+      (mimetype === 'image/jpeg' && buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) ||
+      (mimetype === 'image/png' && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) ||
+      (mimetype === 'image/webp' && buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP')
+    );
   }
 
   async getAgentNotifications(agentId: number, limit = 50) {

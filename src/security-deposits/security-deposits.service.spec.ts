@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { SecurityDepositPayment, SecurityDepositStatus } from './entities/security-deposit-payment.entity.js';
 import { SecurityDepositsService } from './security-deposits.service.js';
 import { User } from '../users/entities/user.entity.js';
+import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
+import { AgentBalanceLedger } from '../mfs-commissions/entities/agent-balance-ledger.entity.js';
+import { MfsTransaction } from '../mfs-commissions/entities/mfs-transaction.entity.js';
 
 describe('SecurityDepositsService', () => {
   it('rejects a non-positive deposit amount', async () => {
@@ -84,7 +87,7 @@ describe('SecurityDepositsService', () => {
     expect(payment.save).toHaveBeenCalledOnce();
   });
 
-  it('adds an approved top-up to the existing security deposit balance', async () => {
+  it('adds an approved top-up to both the security deposit and agent available balance', async () => {
     const approvedAt = new Date('2026-12-01T00:00:00.000Z');
     const payment = {
       id: 12,
@@ -121,10 +124,37 @@ describe('SecurityDepositsService', () => {
       create: vi.fn((value) => value),
       save: vi.fn(async (value) => value),
     };
+    const balance = { agentId: 5, balance: '1000.00', reservedBalance: '0.00' };
+    const balances = {
+      createQueryBuilder: vi.fn((alias?: string) => alias
+        ? {
+            setLock: vi.fn().mockReturnThis(),
+            where: vi.fn().mockReturnThis(),
+            getOne: vi.fn().mockResolvedValue(balance),
+          }
+        : {
+            insert: vi.fn().mockReturnThis(),
+            values: vi.fn().mockReturnThis(),
+            orIgnore: vi.fn().mockReturnThis(),
+            execute: vi.fn(),
+          }),
+      save: vi.fn(async (value) => value),
+    };
+    const transactions = {
+      create: vi.fn((value) => value),
+      save: vi.fn(async (value) => ({ id: 33, ...value })),
+    };
+    const ledger = {
+      create: vi.fn((value) => value),
+      save: vi.fn(async (value) => value),
+    };
     const manager = {
       getRepository: vi.fn((entity) => {
         if (entity === SecurityDepositPayment) return payments;
         if (entity === User) return users;
+        if (entity === AgentBalance) return balances;
+        if (entity === MfsTransaction) return transactions;
+        if (entity === AgentBalanceLedger) return ledger;
         return notifications;
       }),
     };
@@ -145,6 +175,18 @@ describe('SecurityDepositsService', () => {
     expect(agent.securityDepositAmount).toBe('12500.00');
     expect(agent.securityDepositApprovedAt).toBe(approvedAt);
     expect(users.save).toHaveBeenCalledWith(agent);
+    expect(balance.balance).toBe('3500.00');
+    expect(transactions.save).toHaveBeenCalledWith(expect.objectContaining({
+      transactionCode: 'SD-12',
+      amount: '2500.00',
+      balanceBefore: '1000.00',
+      balanceAfter: '3500.00',
+    }));
+    expect(ledger.save).toHaveBeenCalledWith(expect.objectContaining({
+      entryType: 'ADMIN_CASH_IN',
+      balanceBefore: '1000.00',
+      balanceAfter: '3500.00',
+    }));
   });
 
   it('does not allow an already reviewed payment to be approved again', async () => {
