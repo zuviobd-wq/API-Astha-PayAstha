@@ -7,6 +7,7 @@ import { PlanStatus } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
+import { AgentPaymentAccount } from '../agent-payment-accounts/agent-payment-accounts.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import { AgentNotification } from '../mfs-commissions/entities/agent-notification.entity.js';
 import type { CreateSecurityDepositPaymentDto } from './dto/security-deposit.dto.js';
@@ -120,8 +121,20 @@ export class SecurityDepositsService {
       const amount = new Decimal(dto.amount);
       if (!amount.isFinite() || amount.lte(0) || amount.decimalPlaces() > 2) throw new BadRequestException('Enter a valid return amount');
       if (amount.gt(available)) throw new BadRequestException(`Requested amount exceeds security deposit available for return (৳${available.toFixed(2)})`);
+      const paymentAccount = await manager.getRepository(AgentPaymentAccount).findOne({
+        where: { id: dto.paymentAccountId, agentId, isActive: true, deletedAt: IsNull() },
+      });
+      if (!paymentAccount) throw new BadRequestException('Select one of your active saved payment accounts');
+      const paymentMethod = paymentAccount.methodType === 'BANK' ? paymentAccount.bankName || 'Bank' : paymentAccount.providerName || 'Mobile banking';
+      const accountDetails = [
+        paymentAccount.accountHolderName,
+        paymentAccount.accountNumber,
+        paymentAccount.accountOwnership === 'PERSONAL' ? 'Personal' : 'Agent',
+        paymentAccount.methodType === 'BANK' ? paymentAccount.bankAccountType : null,
+        paymentAccount.methodType === 'BANK' ? paymentAccount.branchName : null,
+      ].filter(Boolean).join(' · ');
       return manager.getRepository(SecurityDepositReturn).save(manager.getRepository(SecurityDepositReturn).create({
-        agentId, amount: amount.toFixed(2), paymentMethod: dto.paymentMethod.trim(), accountDetails: dto.accountDetails.trim(),
+        agentId, amount: amount.toFixed(2), paymentMethod, accountDetails,
         status: SecurityDepositReturnStatus.PENDING, idempotencyKey: key, requestDate: now,
       }));
     });
