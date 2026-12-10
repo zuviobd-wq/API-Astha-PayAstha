@@ -5,25 +5,37 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Patch,
   Post,
   Query,
   Req,
+  Res,
+  UploadedFiles,
+  UseInterceptors,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCookieAuth,
+  ApiConsumes,
   ApiOperation,
+  ApiProduces,
   ApiQuery,
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../common/decorators/permissions.decorator.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
+import { Roles } from '../common/decorators/roles.decorator.js';
+import {
+  NidDocumentUploadInterceptor,
+  NidDocumentSide,
+  type UploadedNidDocuments,
+} from '../common/interceptors/nid-document-upload.interceptor.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
 import { PermissionsGuard } from '../common/guards/permissions.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
@@ -98,18 +110,26 @@ export class UsersController {
   }
 
   @Post()
+  @UseInterceptors(NidDocumentUploadInterceptor)
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Create a new user (ADMIN or authorized AGENT)' })
   @RequirePermissions('employees.create')
   async createUser(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() dto: CreateUserDto,
+    @UploadedFiles() files: UploadedNidDocuments | undefined,
     @Req() req: Request,
   ) {
-    const data = await this.usersService.createUser(actor, dto, {
-      ipAddress: extractClientIp(req),
-      userAgent: extractUserAgent(req),
-    });
+    const data = await this.usersService.createUser(
+      actor,
+      dto,
+      {
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req),
+      },
+      files,
+    );
     return {
       success: true,
       message: 'User created successfully',
@@ -144,6 +164,34 @@ export class UsersController {
     };
   }
 
+  @Get(':id/nid-documents/:side')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('employees.view')
+  @ApiProduces('image/jpeg', 'image/png', 'image/webp')
+  @ApiOperation({ summary: 'Get an agent NID image (ADMIN only)' })
+  async getNidDocument(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('side', new ParseEnumPipe(NidDocumentSide)) side: NidDocumentSide,
+    @Res() res: Response,
+  ) {
+    const image = await this.usersService.getNidDocument(actor, id, side);
+    const extension =
+      image.mimeType === 'image/png'
+        ? 'png'
+        : image.mimeType === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    res.set({
+      'Content-Type': image.mimeType,
+      'Content-Length': image.buffer.length.toString(),
+      'Content-Disposition': `inline; filename="nid-${side}.${extension}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(image.buffer);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get user details by serial ID' })
   @RequirePermissions('employees.view')
@@ -160,6 +208,8 @@ export class UsersController {
   }
 
   @Patch(':id')
+  @UseInterceptors(NidDocumentUploadInterceptor)
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Update user details' })
   @RequirePermissions('employees.update')
@@ -167,12 +217,19 @@ export class UsersController {
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateUserDto,
+    @UploadedFiles() files: UploadedNidDocuments | undefined,
     @Req() req: Request,
   ) {
-    const data = await this.usersService.updateUser(actor, id, dto, {
-      ipAddress: extractClientIp(req),
-      userAgent: extractUserAgent(req),
-    });
+    const data = await this.usersService.updateUser(
+      actor,
+      id,
+      dto,
+      {
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req),
+      },
+      files,
+    );
     return {
       success: true,
       message: 'User updated successfully',

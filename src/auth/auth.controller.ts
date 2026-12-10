@@ -6,10 +6,13 @@ import {
   HttpStatus,
   Post,
   Req,
+  UploadedFiles,
   Res,
+  UseInterceptors,
   UseGuards,
 } from '@nestjs/common';
 import {
+  ApiConsumes,
   ApiBearerAuth,
   ApiCookieAuth,
   ApiOperation,
@@ -18,6 +21,10 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
+import {
+  NidDocumentUploadInterceptor,
+  type UploadedNidDocuments,
+} from '../common/interceptors/nid-document-upload.interceptor.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
@@ -57,17 +64,25 @@ export class AuthController {
 
   @Public()
   @Post('register')
+  @UseInterceptors(NidDocumentUploadInterceptor)
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiOperation({ summary: 'Register a new user account and set HTTP-only cookies' })
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   async register(
     @Body() dto: RegisterDto,
+    @UploadedFiles() files: UploadedNidDocuments | undefined,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const data = await this.authService.register(dto, res, {
-      ipAddress: extractClientIp(req),
-      userAgent: extractUserAgent(req),
-    });
+    const data = await this.authService.register(
+      dto,
+      res,
+      {
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req),
+      },
+      files,
+    );
     return {
       success: true,
       message: 'Registration successful. Your agent account is pending admin approval.',

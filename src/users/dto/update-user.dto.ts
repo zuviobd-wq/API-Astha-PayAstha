@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEnum,
   IsOptional,
@@ -19,30 +19,49 @@ export class UpdateUserDto {
   fullName?: string;
 
   @ApiPropertyOptional({ example: '01700000001', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
   @IsString()
   @MaxLength(30)
   phone?: string | null;
 
   @ApiPropertyOptional({ example: 'https://cdn.example.com/avatar.png', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
   @IsString()
   @MaxLength(500)
   profileImage?: string | null;
 
   @ApiPropertyOptional({ example: '19951234567890', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
   @IsString()
   @MaxLength(50)
   nidNumber?: string | null;
 
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional replacement NID front image, stored privately',
+  })
+  nidFrontImage?: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional replacement NID back image, stored privately',
+  })
+  nidBackImage?: string;
+
   @ApiPropertyOptional({ example: 'Sky Agent Enterprise', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
   @IsString()
   @MaxLength(150)
   businessName?: string | null;
 
   @ApiPropertyOptional({ example: 'Dhaka, Bangladesh', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
   @IsString()
   @MaxLength(500)

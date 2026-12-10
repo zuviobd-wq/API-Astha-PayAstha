@@ -3,6 +3,7 @@ import type { DataSource } from 'typeorm';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import { AgentCategory } from '../common/enums/agent-category.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
+import { NidDocumentSide } from '../common/interceptors/nid-document-upload.interceptor.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { UsersService } from './users.service.js';
 
@@ -135,6 +136,9 @@ describe('UsersService', () => {
       profileImage: null,
       roleId: 3,
       role: { id: 3, name: RoleName.EMPLOYEE },
+      nidFrontImageMimeType: 'image/png',
+      nidBackImageMimeType: null,
+      nidFrontImage: Buffer.from('private image'),
       status: UserStatus.ACTIVE,
       isEmailVerified: true,
       createdAt: new Date('2026-01-01T00:00:00Z'),
@@ -150,12 +154,35 @@ describe('UsersService', () => {
 
     const profile = await service.getMe(5);
     expect(profile).not.toHaveProperty('password');
+    expect(profile).not.toHaveProperty('nidFrontImage');
+    expect(profile).toMatchObject({
+      hasNidFrontImage: true,
+      hasNidBackImage: false,
+    });
     expect(profile.permissions).toEqual(['dashboard.view']);
     expect(profile.metadata.createdBy).toEqual({
       id: 1,
       name: 'Super Admin',
     });
     expect(profile.metadata.lastLoginIp).toBe('10.0.0.2');
+  });
+
+  it('does not allow non-admin users to view stored NID images', async () => {
+    const agent: AuthenticatedUser = {
+      id: 2,
+      email: 'agent@sky.com',
+      fullName: 'Agent',
+      roleId: 2,
+      roleName: RoleName.AGENT,
+      status: UserStatus.ACTIVE,
+      sessionId: 's1',
+      permissions: ['employees.view'],
+    };
+
+    await expect(
+      service.getNidDocument(agent, 5, NidDocumentSide.FRONT),
+    ).rejects.toThrow(ForbiddenException);
+    expect(mockUserRepo.findOne).not.toHaveBeenCalled();
   });
 
   it('requires a concrete category ID when changing an agent tier', async () => {

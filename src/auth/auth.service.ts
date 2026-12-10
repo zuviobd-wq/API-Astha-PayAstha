@@ -26,6 +26,8 @@ import {
   hashToken,
   timingSafeEqualHex,
 } from '../common/utils/request-metadata.util.js';
+import { parseNidDocuments } from '../common/utils/nid-document.util.js';
+import type { UploadedNidDocuments } from '../common/interceptors/nid-document-upload.interceptor.js';
 import {
   PermissionsService,
   type RequestMeta,
@@ -311,7 +313,12 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 
-  async register(dto: RegisterDto, _res: Response, meta: RequestMeta) {
+  async register(
+    dto: RegisterDto,
+    _res: Response,
+    meta: RequestMeta,
+    nidDocuments?: UploadedNidDocuments,
+  ) {
     const normalizedEmail = dto.email.trim().toLowerCase();
     const existingEmail = await this.userRepo.findOne({
       where: { email: normalizedEmail },
@@ -375,6 +382,7 @@ export class AuthService {
         email: normalizedEmail,
         phone: dto.phone?.trim() || null,
         nidNumber: dto.nidNumber?.trim() || null,
+        ...parseNidDocuments(nidDocuments),
         businessName: dto.businessName?.trim() || null,
         address: dto.address?.trim() || null,
         password: passwordHash,

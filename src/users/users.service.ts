@@ -12,6 +12,11 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
 import { AgentCategory } from '../common/enums/agent-category.enum.js';
+import {
+  NidDocumentSide,
+  type UploadedNidDocuments,
+} from '../common/interceptors/nid-document-upload.interceptor.js';
+import { parseNidDocuments } from '../common/utils/nid-document.util.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { Permission } from '../permissions/entities/permission.entity.js';
 import { UserPermission } from '../permissions/entities/user-permission.entity.js';
@@ -62,6 +67,8 @@ export class UsersService {
       phone: user.phone,
       profileImage: user.profileImage,
       nidNumber: user.nidNumber ?? null,
+      hasNidFrontImage: Boolean(user.nidFrontImageMimeType),
+      hasNidBackImage: Boolean(user.nidBackImageMimeType),
       businessName: user.businessName ?? null,
       agentCategory: user.agentCategory ?? null,
       agentCategoryId: user.agentCategoryId ?? null,
@@ -117,6 +124,7 @@ export class UsersService {
     actor: AuthenticatedUser,
     dto: CreateUserDto,
     meta: RequestMeta,
+    nidDocuments?: UploadedNidDocuments,
   ) {
     // Enforce role creation authority
     if (actor.roleName !== RoleName.ADMIN) {
@@ -187,6 +195,14 @@ export class UsersService {
       );
     }
 
+    const storedNidDocuments = parseNidDocuments(nidDocuments);
+    if (
+      Object.keys(storedNidDocuments).length > 0 &&
+      ![RoleName.AGENT, RoleName.STAR].includes(targetRole.name as RoleName)
+    ) {
+      throw new BadRequestException('NID images can only be uploaded for agents');
+    }
+
     const uniqueKeys = Array.from(
       new Set(requestedPermissions.map((p) => p.permissionKey)),
     );
@@ -223,6 +239,7 @@ export class UsersService {
         password: passwordHash,
         profileImage: dto.profileImage ?? null,
         nidNumber: dto.nidNumber?.trim() || null,
+        ...storedNidDocuments,
         businessName: dto.businessName?.trim() || null,
         address: dto.address?.trim() || null,
         agentCategory: isAgent
@@ -355,6 +372,47 @@ export class UsersService {
     return this.formatPublicUser(user, permissions);
   }
 
+  async getNidDocument(
+    actor: AuthenticatedUser,
+    id: number,
+    side: NidDocumentSide,
+  ) {
+    if (actor.roleName !== RoleName.ADMIN) {
+      throw new ForbiddenException('Only ADMIN can view NID images');
+    }
+
+    const user = await this.userRepo.findOne({
+      where: { id },
+      select: {
+        id: true,
+        roleId: true,
+        nidFrontImage: true,
+        nidFrontImageMimeType: true,
+        nidBackImage: true,
+        nidBackImageMimeType: true,
+      },
+      relations: ['role'],
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    if (![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName)) {
+      throw new NotFoundException('NID image not found');
+    }
+
+    const buffer =
+      side === NidDocumentSide.FRONT ? user.nidFrontImage : user.nidBackImage;
+    const mimeType =
+      side === NidDocumentSide.FRONT
+        ? user.nidFrontImageMimeType
+        : user.nidBackImageMimeType;
+    if (!buffer || !mimeType) {
+      throw new NotFoundException('NID image not found');
+    }
+
+    return { buffer, mimeType };
+  }
+
   private async ensureNotLastActiveAdmin(targetUser: User): Promise<void> {
     if (targetUser.role.name !== RoleName.ADMIN) {
       return;
@@ -380,6 +438,7 @@ export class UsersService {
     id: number,
     dto: UpdateUserDto,
     meta: RequestMeta,
+    nidDocuments?: UploadedNidDocuments,
   ) {
     const user = await this.userRepo.findOne({
       where: { id },
@@ -399,6 +458,15 @@ export class UsersService {
         throw new ForbiddenException('Only ADMIN can change user roles');
       }
     }
+
+    const storedNidDocuments = parseNidDocuments(nidDocuments);
+    if (
+      Object.keys(storedNidDocuments).length > 0 &&
+      ![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName)
+    ) {
+      throw new BadRequestException('NID images can only be uploaded for agents');
+    }
+    Object.assign(user, storedNidDocuments);
 
     const oldValues: Record<string, unknown> = {
       fullName: user.fullName,

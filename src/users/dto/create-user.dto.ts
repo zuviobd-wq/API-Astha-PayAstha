@@ -62,6 +62,20 @@ export class CreateUserDto {
   @MaxLength(50)
   nidNumber?: string;
 
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional NID front image, stored privately',
+  })
+  nidFrontImage?: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional NID back image, stored privately',
+  })
+  nidBackImage?: string;
+
   @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
   @IsOptional()
   @IsString()

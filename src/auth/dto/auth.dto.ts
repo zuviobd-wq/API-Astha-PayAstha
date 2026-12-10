@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
@@ -15,6 +16,7 @@ import { PASSWORD_POLICY_MESSAGE } from '../../users/dto/create-user.dto.js';
 
 export class RegisterDto {
   @ApiProperty({ example: 3, description: 'Selected active service category ID' })
+  @Type(() => Number)
   @IsInt()
   categoryId: number;
 
@@ -45,6 +47,20 @@ export class RegisterDto {
   @IsString()
   @MaxLength(50)
   nidNumber?: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional NID front image, stored privately',
+  })
+  nidFrontImage?: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional NID back image, stored privately',
+  })
+  nidBackImage?: string;
 
   @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
   @IsOptional()

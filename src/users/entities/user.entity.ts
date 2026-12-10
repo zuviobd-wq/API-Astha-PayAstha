@@ -39,6 +39,18 @@ export class User {
   @Column({ name: 'nid_number', type: 'varchar', length: 50, nullable: true, unique: true })
   nidNumber: string | null;
 
+  @Column({ name: 'nid_front_image', type: 'bytea', nullable: true, select: false })
+  nidFrontImage: Buffer | null;
+
+  @Column({ name: 'nid_front_image_mime_type', type: 'varchar', length: 50, nullable: true })
+  nidFrontImageMimeType: string | null;
+
+  @Column({ name: 'nid_back_image', type: 'bytea', nullable: true, select: false })
+  nidBackImage: Buffer | null;
+
+  @Column({ name: 'nid_back_image_mime_type', type: 'varchar', length: 50, nullable: true })
+  nidBackImageMimeType: string | null;
+
   @Column({ name: 'business_name', type: 'varchar', length: 150, nullable: true })
   businessName: string | null;
 
