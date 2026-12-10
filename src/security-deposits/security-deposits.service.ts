@@ -41,21 +41,18 @@ export class SecurityDepositsService {
   async create(agentId: number, dto: CreateSecurityDepositPaymentDto) {
     const agent = await this.users.findOne({ where: { id: agentId, deletedAt: IsNull() } });
     if (!agent?.agentCategoryId) throw new NotFoundException('Agent category not found');
-    if (agent.securityDepositApprovedAt) throw new ConflictException('Security deposit is already approved');
     const category = await this.plans.findOne({ where: { id: agent.agentCategoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
     if (!category) throw new BadRequestException('Selected category is not active');
     const amount = new Decimal(dto.amount);
-    const requiredAmount = new Decimal(category.securityDepositAmount ?? 0);
-    if (requiredAmount.lte(0)) throw new BadRequestException('The security deposit amount is not configured for this category');
-    if (!amount.eq(requiredAmount)) {
-      throw new BadRequestException(`Deposit amount must be exactly ৳${requiredAmount.toFixed(2)}`);
+    if (!amount.isFinite() || amount.lte(0) || amount.decimalPlaces() > 2 || amount.gt('999999999999.99')) {
+      throw new BadRequestException('Enter a valid positive security deposit amount');
     }
     const method = await this.paymentMethods.findOne({ where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
     if (!method) throw new BadRequestException('Select an active company payment method');
     try {
       const saved = await this.payments.save(this.payments.create({
         agentId, categoryId: category.id, categoryName: category.name, categoryTier: category.categoryTier,
-        depositMinSnapshot: category.securityDepositAmount, depositMaxSnapshot: category.securityDepositAmount,
+        depositMinSnapshot: amount.toFixed(2), depositMaxSnapshot: amount.toFixed(2),
         amount: amount.toFixed(2), paymentMethodId: method.id, paymentMethodName: String(method.methodName),
         receiverHolderName: method.accountHolderName, receiverAccountNumber: method.accountNumber, receiverAccountType: method.accountType,
         receiverBankName: method.bankName, receiverBranchName: method.branchName, receiverInstructions: method.instructions, receiverQrCodeUrl: method.qrCodeUrl,
@@ -206,10 +203,9 @@ export class SecurityDepositsService {
       const agent = await users.createQueryBuilder('u').setLock('pessimistic_write').where('u.id = :id', { id: payment.agentId }).getOne();
       if (!agent) throw new NotFoundException('Agent not found');
       if (decision === 'approve') {
-        if (agent.securityDepositApprovedAt) throw new ConflictException('Agent security deposit is already approved');
         payment.status = SecurityDepositStatus.APPROVED;
-        agent.securityDepositAmount = payment.amount;
-        agent.securityDepositApprovedAt = new Date();
+        agent.securityDepositAmount = new Decimal(agent.securityDepositAmount ?? 0).plus(payment.amount).toFixed(2);
+        agent.securityDepositApprovedAt ??= new Date();
         agent.agentCategoryId = payment.categoryId;
         await users.save(agent);
 
@@ -221,7 +217,7 @@ export class SecurityDepositsService {
       payment.reviewedBy = admin.id;
       payment.reviewedAt = new Date();
       const saved = await repo.save(payment);
-      await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} security deposit was recorded. Agent services are now available.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
+      await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} deposit was approved and added to your security deposit balance of ৳${agent.securityDepositAmount}. Agent services are available.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
       return { payment: saved, agentId: agent.id };
     });
 
