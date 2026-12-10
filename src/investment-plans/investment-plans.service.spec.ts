@@ -34,6 +34,7 @@ const requiredFields = {
   fullDescription: 'Full description',
   minAmount: 100,
   maxAmount: 50000,
+  securityDepositAmount: 0,
 };
 
 describe('InvestmentPlansService commission rules', () => {
@@ -54,6 +55,7 @@ describe('InvestmentPlansService commission rules', () => {
       ...requiredFields,
       categoryTier: CategoryTier.A,
       dailyCommissionRate: 1.25,
+      securityDepositAmount: 12500,
     }, { ipAddress: null, userAgent: null });
 
     expect(planRepo.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -61,6 +63,7 @@ describe('InvestmentPlansService commission rules', () => {
       dailyCommissionRate: '1.25',
       cashInRate: '0.00',
       cashOutRate: '0.00',
+      securityDepositAmount: '12500.00',
     }));
   });
 

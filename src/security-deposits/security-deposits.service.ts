@@ -35,7 +35,7 @@ export class SecurityDepositsService {
       this.paymentMethods.find({ where: { status: PlanStatus.ACTIVE, deletedAt: IsNull() }, order: { createdAt: 'DESC' } }),
       this.payments.find({ where: { agentId }, order: { createdAt: 'DESC' } }),
     ]);
-    return { category: { id: category.id, name: category.name, categoryTier: category.categoryTier, description: category.fullDescription || category.description, minSecurityDeposit: category.minSecurityDeposit, maxSecurityDeposit: category.maxSecurityDeposit, dailyCommissionRate: category.dailyCommissionRate, cashInRate: category.cashInRate, cashOutRate: category.cashOutRate }, approved: agent.securityDepositApprovedAt !== null, securityDepositAmount: agent.securityDepositAmount, paymentMethods: methods, history };
+    return { category: { id: category.id, name: category.name, categoryTier: category.categoryTier, description: category.fullDescription || category.description, securityDepositAmount: category.securityDepositAmount, dailyCommissionRate: category.dailyCommissionRate, cashInRate: category.cashInRate, cashOutRate: category.cashOutRate }, approved: agent.securityDepositApprovedAt !== null, securityDepositAmount: agent.securityDepositAmount, paymentMethods: methods, history };
   }
 
   async create(agentId: number, dto: CreateSecurityDepositPaymentDto) {
@@ -44,14 +44,18 @@ export class SecurityDepositsService {
     if (agent.securityDepositApprovedAt) throw new ConflictException('Security deposit is already approved');
     const category = await this.plans.findOne({ where: { id: agent.agentCategoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
     if (!category) throw new BadRequestException('Selected category is not active');
-    const amount = Number(dto.amount), min = Number(category.minSecurityDeposit), max = Number(category.maxSecurityDeposit);
-    if (min <= 0 || max < min || amount < min || amount > max) throw new BadRequestException(`Deposit amount must be between ${min} and ${max}`);
+    const amount = new Decimal(dto.amount);
+    const requiredAmount = new Decimal(category.securityDepositAmount ?? 0);
+    if (requiredAmount.lte(0)) throw new BadRequestException('The security deposit amount is not configured for this category');
+    if (!amount.eq(requiredAmount)) {
+      throw new BadRequestException(`Deposit amount must be exactly ৳${requiredAmount.toFixed(2)}`);
+    }
     const method = await this.paymentMethods.findOne({ where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
     if (!method) throw new BadRequestException('Select an active company payment method');
     try {
       const saved = await this.payments.save(this.payments.create({
         agentId, categoryId: category.id, categoryName: category.name, categoryTier: category.categoryTier,
-        depositMinSnapshot: category.minSecurityDeposit, depositMaxSnapshot: category.maxSecurityDeposit,
+        depositMinSnapshot: category.securityDepositAmount, depositMaxSnapshot: category.securityDepositAmount,
         amount: amount.toFixed(2), paymentMethodId: method.id, paymentMethodName: String(method.methodName),
         receiverHolderName: method.accountHolderName, receiverAccountNumber: method.accountNumber, receiverAccountType: method.accountType,
         receiverBankName: method.bankName, receiverBranchName: method.branchName, receiverInstructions: method.instructions, receiverQrCodeUrl: method.qrCodeUrl,

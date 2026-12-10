@@ -72,9 +72,9 @@ export class InvestmentPlansService {
     }
   }
 
-  private validateDepositBounds(min: number, max: number) {
-    if (min < 0 || max < min || ((min === 0) !== (max === 0))) {
-      throw new BadRequestException('Security deposit limits must both be zero (disabled) or maximum must be at least minimum');
+  private validateSecurityDepositAmount(amount: number) {
+    if (!Number.isFinite(amount) || amount < 0) {
+      throw new BadRequestException('Security deposit amount must be zero or greater');
     }
   }
 
@@ -180,7 +180,7 @@ export class InvestmentPlansService {
 
   async create(actor: AuthenticatedUser, dto: CreateInvestmentPlanDto, meta: RequestMeta) {
     this.validateAmountBounds(dto.minAmount, dto.maxAmount);
-    this.validateDepositBounds(dto.minSecurityDeposit ?? 0, dto.maxSecurityDeposit ?? 0);
+    this.validateSecurityDepositAmount(dto.securityDepositAmount);
     const slug = this.slugify(dto.slug || dto.name);
     await this.assertUniqueSlug(slug);
 
@@ -197,8 +197,7 @@ export class InvestmentPlansService {
       cashOutRate: formatMoney(dto.categoryTier === CategoryTier.A ? 0 : (dto.cashOutRate ?? 0.5)),
       minAmount: formatMoney(dto.minAmount),
       maxAmount: formatMoney(dto.maxAmount),
-      minSecurityDeposit: formatMoney(dto.minSecurityDeposit ?? 0),
-      maxSecurityDeposit: formatMoney(dto.maxSecurityDeposit ?? 0),
+      securityDepositAmount: formatMoney(dto.securityDepositAmount),
       displayOrder: dto.displayOrder ?? 0,
       isHomepageVisible: dto.isHomepageVisible ?? true,
       status: dto.status ?? PlanStatus.ACTIVE,
@@ -248,15 +247,15 @@ export class InvestmentPlansService {
       dailyCommissionRate: category.dailyCommissionRate,
       minAmount: category.minAmount,
       maxAmount: category.maxAmount,
+      securityDepositAmount: category.securityDepositAmount,
       status: category.status,
       isHomepageVisible: category.isHomepageVisible,
     };
     const nextMin = dto.minAmount ?? Number(category.minAmount);
     const nextMax = dto.maxAmount ?? Number(category.maxAmount);
     this.validateAmountBounds(nextMin, nextMax);
-    const nextDepositMin = dto.minSecurityDeposit ?? Number(category.minSecurityDeposit);
-    const nextDepositMax = dto.maxSecurityDeposit ?? Number(category.maxSecurityDeposit);
-    this.validateDepositBounds(nextDepositMin, nextDepositMax);
+    const nextSecurityDepositAmount = dto.securityDepositAmount ?? Number(category.securityDepositAmount);
+    this.validateSecurityDepositAmount(nextSecurityDepositAmount);
     const nextSlug = dto.slug !== undefined
       ? this.slugify(dto.slug)
       : dto.name !== undefined
@@ -289,8 +288,9 @@ export class InvestmentPlansService {
     }
     if (dto.minAmount !== undefined) category.minAmount = formatMoney(dto.minAmount);
     if (dto.maxAmount !== undefined) category.maxAmount = formatMoney(dto.maxAmount);
-    if (dto.minSecurityDeposit !== undefined) category.minSecurityDeposit = formatMoney(dto.minSecurityDeposit);
-    if (dto.maxSecurityDeposit !== undefined) category.maxSecurityDeposit = formatMoney(dto.maxSecurityDeposit);
+    if (dto.securityDepositAmount !== undefined) {
+      category.securityDepositAmount = formatMoney(dto.securityDepositAmount);
+    }
     if (dto.displayOrder !== undefined) category.displayOrder = dto.displayOrder;
     if (dto.status !== undefined) category.status = dto.status;
     if (dto.isHomepageVisible !== undefined) category.isHomepageVisible = dto.isHomepageVisible;
@@ -311,6 +311,7 @@ export class InvestmentPlansService {
         dailyCommissionRate: saved.dailyCommissionRate,
         minAmount: saved.minAmount,
         maxAmount: saved.maxAmount,
+        securityDepositAmount: saved.securityDepositAmount,
         status: saved.status,
         isHomepageVisible: saved.isHomepageVisible,
       },
