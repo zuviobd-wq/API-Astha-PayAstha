@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
 import { DataSource, IsNull, Repository } from 'typeorm';
@@ -107,6 +107,10 @@ export class MfsCommissionsService {
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
   ) {}
+
+  private generateTransactionCode(): string {
+    return String(randomInt(100_000, 1_000_000));
+  }
 
   private async lockAgentBalance(manager: import('typeorm').EntityManager, agentId: number) {
     const repo = manager.getRepository(AgentBalance);
@@ -354,7 +358,7 @@ export class MfsCommissionsService {
         }
         const rate = '0.00';
         const commissionAmount = '0.00';
-        const transactionCode = `CIN-${randomUUID()}`;
+        const transactionCode = this.generateTransactionCode();
         const methodCode = String(paymentMethod.methodName).toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 30);
         const repo = manager.getRepository(MfsTransaction);
         const tx = await repo.save(repo.create({
@@ -453,7 +457,7 @@ export class MfsCommissionsService {
         const commissionAmount = agent.agentCategory === AgentCategory.B
           ? calculateDailyCommission(amount, commissionRate)
           : '0.00';
-        const transactionCode = `COUT-${randomUUID()}`;
+        const transactionCode = this.generateTransactionCode();
         const txRepo = manager.getRepository(MfsTransaction);
         const tx = await txRepo.save(txRepo.create({
           transactionCode,
@@ -552,7 +556,7 @@ export class MfsCommissionsService {
           ? calculateDailyCommission(amount, commissionRate)
           : '0.00';
 
-        const transactionCode = `CIN-ADMIN-${randomUUID()}`;
+        const transactionCode = this.generateTransactionCode();
         const txRepo = manager.getRepository(MfsTransaction);
         const tx = await txRepo.save(txRepo.create({
           transactionCode,
@@ -1104,7 +1108,7 @@ export class MfsCommissionsService {
           : category.cashOutRate;
 
       const estimatedCommission = calculateDailyCommission(requestAmount, rate);
-      const txCode = `MFS-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const txCode = this.generateTransactionCode();
 
       const txRepo = manager.getRepository(MfsTransaction);
       const savedTransaction = await txRepo.save(
