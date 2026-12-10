@@ -175,8 +175,11 @@ export class MfsCommissionsService {
   }
 
   private assertAgentCategory(agent: User, category: InvestmentPlan) {
+    if (!agent.agentCategoryId || category.id !== agent.agentCategoryId) {
+      throw new BadRequestException('Selected category must be the service category assigned to this agent');
+    }
     if (!agent.agentCategory || String(category.categoryTier) !== String(agent.agentCategory)) {
-      throw new BadRequestException(`Selected category must match this agent's Category ${agent.agentCategory ?? 'A/B'} account`);
+      throw new BadRequestException(`The assigned service category must match this agent's Category ${agent.agentCategory ?? 'A/B'} account`);
     }
   }
 
