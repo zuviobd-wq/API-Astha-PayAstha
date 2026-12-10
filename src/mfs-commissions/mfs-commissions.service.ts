@@ -682,6 +682,7 @@ export class MfsCommissionsService {
     return {
       agent: { id: agent.id, fullName: agent.fullName, email: agent.email, phone: agent.phone, profileImage: agent.profileImage, address: agent.address, businessName: agent.businessName, status: agent.status, agentCategory: agent.agentCategory, registeredAt: agent.createdAt },
       balance: balance?.balance ?? '0.00',
+      securityDepositAmount: agent.securityDepositAmount ?? '0.00',
       reservedBalance: balance?.reservedBalance ?? '0.00',
       totalCashIn: formatMoney(cashflow?.cashIn ?? 0),
       totalCashOut: formatMoney(cashflow?.cashOut ?? 0),

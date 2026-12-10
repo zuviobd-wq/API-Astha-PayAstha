@@ -54,7 +54,7 @@ export class SecurityDepositsController {
   @Roles(RoleName.ADMIN)
   @RequirePermissions('users.update')
   async approve(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseIntPipe) id: number) {
-    return { success: true, message: 'Security deposit approved and credited to the agent main balance; services are unlocked', data: await this.service.review(admin, id, 'approve') };
+    return { success: true, message: 'Security deposit approved and recorded separately from available balance; services are unlocked', data: await this.service.review(admin, id, 'approve') };
   }
 
   @Post('admin/security-deposit/payments/:id/reject')

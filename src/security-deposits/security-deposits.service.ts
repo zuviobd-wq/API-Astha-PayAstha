@@ -2,16 +2,12 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
-import { MfsTransactionStatus, MfsTransactionType, MfsVerificationStatus, PlanStatus } from '../common/enums/investment.enum.js';
-import { formatMoney, toDecimal } from '../common/utils/decimal.util.js';
+import { PlanStatus } from '../common/enums/investment.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
 import { User } from '../users/entities/user.entity.js';
-import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
-import { AgentBalanceLedger } from '../mfs-commissions/entities/agent-balance-ledger.entity.js';
 import { AgentNotification } from '../mfs-commissions/entities/agent-notification.entity.js';
-import { MfsTransaction } from '../mfs-commissions/entities/mfs-transaction.entity.js';
 import type { CreateSecurityDepositPaymentDto } from './dto/security-deposit.dto.js';
 import { SecurityDepositPayment, SecurityDepositStatus } from './entities/security-deposit-payment.entity.js';
 
@@ -101,73 +97,6 @@ export class SecurityDepositsService {
         agent.agentCategoryId = payment.categoryId;
         await users.save(agent);
 
-        const balanceRepo = manager.getRepository(AgentBalance);
-        let balance = await balanceRepo.createQueryBuilder('balance')
-          .setLock('pessimistic_write')
-          .where('balance.agentId = :agentId', { agentId: agent.id })
-          .getOne();
-        if (!balance) {
-          balance = await balanceRepo.save(balanceRepo.create({
-            agentId: agent.id,
-            balance: '0.00',
-            reservedBalance: '0.00',
-          }));
-        }
-
-        const balanceBefore = toDecimal(balance.balance);
-        const balanceAfter = balanceBefore.plus(toDecimal(payment.amount));
-        const now = new Date();
-        const transactionCode = `SD-${payment.id}`;
-        const txRepo = manager.getRepository(MfsTransaction);
-        const cashIn = await txRepo.save(txRepo.create({
-          transactionCode,
-          agentId: agent.id,
-          paymentChannelId: null,
-          paymentMethodId: payment.paymentMethodId,
-          categoryId: payment.categoryId,
-          categoryTierSnapshot: payment.categoryTier,
-          senderAccountNumber: payment.senderAccountNumber,
-          paymentScreenshotUrl: payment.proofImageUrl,
-          performedById: admin.id,
-          requiresAgentAcknowledgement: false,
-          agentAcknowledgedAt: null,
-          cycleNumber: 0,
-          balanceBefore: formatMoney(balanceBefore),
-          balanceAfter: formatMoney(balanceAfter),
-          rejectionReason: null,
-          channelCode: 'ADMIN',
-          transactionType: MfsTransactionType.CASH_IN,
-          amount: formatMoney(payment.amount),
-          externalReferenceId: `SECURITY-DEPOSIT-${payment.id}`,
-          customerReference: payment.senderAccountNumber,
-          transactionDate: now,
-          verificationStatus: MfsVerificationStatus.VERIFIED,
-          status: MfsTransactionStatus.COMPLETED,
-          commissionRate: '0.00',
-          commissionAmount: '0.00',
-          commissionGenerated: false,
-          verifiedById: admin.id,
-          verifiedAt: now,
-          notes: `Security deposit payment #${payment.id} credited to agent main balance`,
-          idempotencyKey: `SECURITY-DEPOSIT-${payment.id}`,
-        }));
-
-        const reservedBalance = toDecimal(balance.reservedBalance);
-        balance.balance = formatMoney(balanceAfter);
-        await balanceRepo.save(balance);
-        await manager.getRepository(AgentBalanceLedger).save(
-          manager.getRepository(AgentBalanceLedger).create({
-            agentId: agent.id,
-            mfsTransactionId: cashIn.id,
-            entryType: 'ADMIN_CASH_IN',
-            amount: formatMoney(payment.amount),
-            balanceBefore: formatMoney(balanceBefore),
-            balanceAfter: formatMoney(balanceAfter),
-            reservedBefore: formatMoney(reservedBalance),
-            reservedAfter: formatMoney(reservedBalance),
-            description: `Approved security deposit #${payment.id} credited to main balance`,
-          }),
-        );
       } else {
         if (!reason?.trim()) throw new BadRequestException('Rejection reason is required');
         payment.status = SecurityDepositStatus.REJECTED;
@@ -176,7 +105,7 @@ export class SecurityDepositsService {
       payment.reviewedBy = admin.id;
       payment.reviewedAt = new Date();
       const saved = await repo.save(payment);
-      await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} security deposit was credited to your main available balance. Agent services are now available.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
+      await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} security deposit was recorded. Agent services are now available.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
       return { payment: saved, agentId: agent.id };
     });
 
