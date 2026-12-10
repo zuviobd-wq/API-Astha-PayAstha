@@ -1624,9 +1624,16 @@ export class MfsCommissionsService {
           },
         }),
         this.getAgentBalance(agentId),
-        this.dataSource.getRepository(User).findOne({ where: { id: agentId }, select: ['id', 'agentCategory'] }),
+        this.dataSource.getRepository(User).findOne({ where: { id: agentId }, select: ['id', 'agentCategory', 'agentCategoryId'] }),
         this.dataSource.getRepository(Commission).find({ where: { agentId, commissionSource: 'SECURITY_DEPOSIT' } }),
       ]);
+
+    const agentCategory = agent?.agentCategoryId
+      ? await this.dataSource.getRepository(InvestmentPlan).findOne({
+          where: { id: agent.agentCategoryId },
+          select: ['id', 'name', 'categoryTier'],
+        })
+      : null;
 
     const todayCompletedTx = transactions.filter(
       (t) =>
@@ -1731,6 +1738,8 @@ export class MfsCommissionsService {
       withdrawnCommission: formatMoney(withdrawnCommission),
       agentBalance,
       agentCategory: agent?.agentCategory ?? null,
+      agentCategoryName: agentCategory?.name ?? null,
+      agentCategoryTier: agentCategory?.categoryTier ?? agent?.agentCategory ?? null,
       limitStatus,
     };
   }
