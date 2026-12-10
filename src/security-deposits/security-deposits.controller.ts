@@ -83,7 +83,7 @@ export class SecurityDepositsController {
   @Post('agent/security-deposit/payments')
   @ApiSecurity('csrf')
   @Roles(RoleName.AGENT)
-  @RequirePermissions('mfs_transactions.create')
+  @RequirePermissions('security_deposit_payments.create')
   async submit(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateSecurityDepositPaymentDto) {
     return { success: true, message: 'Security deposit payment submitted for verification', data: await this.service.create(user.id, dto) };
   }
