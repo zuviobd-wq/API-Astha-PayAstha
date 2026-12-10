@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Decimal } from 'decimal.js';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
@@ -9,7 +10,9 @@ import { PaymentMethod } from '../payment-methods/entities/payment-method.entity
 import { User } from '../users/entities/user.entity.js';
 import { AgentNotification } from '../mfs-commissions/entities/agent-notification.entity.js';
 import type { CreateSecurityDepositPaymentDto } from './dto/security-deposit.dto.js';
+import type { CreateSecurityDepositReturnDto } from './dto/security-deposit-return.dto.js';
 import { SecurityDepositPayment, SecurityDepositStatus } from './entities/security-deposit-payment.entity.js';
+import { SecurityDepositReturn, SecurityDepositReturnStatus } from './entities/security-deposit-return.entity.js';
 
 @Injectable()
 export class SecurityDepositsService {
@@ -77,6 +80,102 @@ export class SecurityDepositsService {
     const agents = items.length ? await this.users.findByIds([...new Set(items.map(p => p.agentId))]) : [];
     const agentMap = new Map(agents.map(a => [a.id, { id: a.id, fullName: a.fullName, email: a.email, phone: a.phone }]));
     return { items: items.map(p => ({ ...p, agent: agentMap.get(p.agentId) ?? null })), total, totals, categoryTotals };
+  }
+
+  async agentReturnContext(agentId: number) {
+    const agent = await this.users.findOne({ where: { id: agentId, deletedAt: IsNull() } });
+    if (!agent) throw new NotFoundException('Agent not found');
+    const requests = await this.dataSource.getRepository(SecurityDepositReturn).find({ where: { agentId }, order: { createdAt: 'DESC', id: 'DESC' } });
+    const pending = requests.filter(request => request.status === SecurityDepositReturnStatus.PENDING)
+      .reduce((total, request) => total.plus(request.amount), new Decimal(0));
+    const deposit = new Decimal(agent.securityDepositAmount ?? 0);
+    return {
+      securityDepositAmount: deposit.toFixed(2),
+      pendingReturnAmount: pending.toFixed(2),
+      availableForReturn: Decimal.max(0, deposit.minus(pending)).toFixed(2),
+      requests,
+    };
+  }
+
+  async requestReturn(agentId: number, dto: CreateSecurityDepositReturnDto, now = new Date()) {
+    const key = dto.idempotencyKey?.trim() || null;
+    if (key) {
+      const existing = await this.dataSource.getRepository(SecurityDepositReturn).findOne({ where: { idempotencyKey: key } });
+      if (existing) {
+        if (existing.agentId === agentId) return existing;
+        throw new ConflictException('Idempotency key is already in use');
+      }
+    }
+    const result = await this.dataSource.transaction(async manager => {
+      const userRepo = manager.getRepository(User);
+      const agent = await userRepo.createQueryBuilder('u').setLock('pessimistic_write')
+        .where('u.id = :id', { id: agentId }).andWhere('u.deletedAt IS NULL').getOne();
+      if (!agent) throw new NotFoundException('Agent not found');
+      if (!agent.securityDepositApprovedAt || !agent.securityDepositAmount || new Decimal(agent.securityDepositAmount).lte(0)) {
+        throw new BadRequestException('There is no approved security deposit available for return');
+      }
+      const requests = await manager.getRepository(SecurityDepositReturn).find({ where: { agentId, status: SecurityDepositReturnStatus.PENDING } });
+      const pending = requests.reduce((total, request) => total.plus(request.amount), new Decimal(0));
+      const available = new Decimal(agent.securityDepositAmount).minus(pending);
+      const amount = new Decimal(dto.amount);
+      if (!amount.isFinite() || amount.lte(0) || amount.decimalPlaces() > 2) throw new BadRequestException('Enter a valid return amount');
+      if (amount.gt(available)) throw new BadRequestException(`Requested amount exceeds security deposit available for return (৳${available.toFixed(2)})`);
+      return manager.getRepository(SecurityDepositReturn).save(manager.getRepository(SecurityDepositReturn).create({
+        agentId, amount: amount.toFixed(2), paymentMethod: dto.paymentMethod.trim(), accountDetails: dto.accountDetails.trim(),
+        status: SecurityDepositReturnStatus.PENDING, idempotencyKey: key, requestDate: now,
+      }));
+    });
+    await this.audit.record({ actorUserId: agentId, targetUserId: agentId, action: 'SECURITY_DEPOSIT_RETURN_REQUESTED', module: 'security_deposits', description: `Requested return of security deposit #${result.id} for ৳${result.amount}`, newValues: { requestId: result.id, amount: result.amount, paymentMethod: result.paymentMethod } });
+    return result;
+  }
+
+  async listAgentReturns(agentId: number) {
+    return this.dataSource.getRepository(SecurityDepositReturn).find({ where: { agentId }, order: { createdAt: 'DESC', id: 'DESC' } });
+  }
+
+  async listAdminReturns(status?: SecurityDepositReturnStatus) {
+    const qb = this.dataSource.getRepository(SecurityDepositReturn).createQueryBuilder('r')
+      .leftJoinAndSelect('r.agent', 'agent').orderBy('r.createdAt', 'DESC').addOrderBy('r.id', 'DESC');
+    if (status) qb.andWhere('r.status = :status', { status });
+    return qb.getMany();
+  }
+
+  async listAdminDepositBalances() {
+    return this.users.createQueryBuilder('u').innerJoinAndSelect('u.role', 'role')
+      .where('u.deletedAt IS NULL').andWhere('role.name IN (:...roles)', { roles: ['AGENT', 'STAR'] })
+      .andWhere('u.securityDepositAmount IS NOT NULL').orderBy('u.fullName', 'ASC')
+      .select(['u.id', 'u.fullName', 'u.email', 'u.phone', 'u.agentCategory', 'u.securityDepositAmount', 'u.securityDepositApprovedAt'])
+      .getMany();
+  }
+
+  async reviewReturn(admin: AuthenticatedUser, id: number, decision: 'approve' | 'reject', remarks?: string) {
+    const updated = await this.dataSource.transaction(async manager => {
+      const repo = manager.getRepository(SecurityDepositReturn);
+      const request = await repo.createQueryBuilder('r').setLock('pessimistic_write').where('r.id = :id', { id }).getOne();
+      if (!request) throw new NotFoundException('Security deposit return request not found');
+      if (request.status !== SecurityDepositReturnStatus.PENDING) throw new ConflictException('Security deposit return request has already been reviewed');
+      if (decision === 'reject' && !remarks?.trim()) throw new BadRequestException('Rejection reason is required');
+      if (decision === 'approve') {
+        const users = manager.getRepository(User);
+        const agent = await users.createQueryBuilder('u').setLock('pessimistic_write').where('u.id = :id', { id: request.agentId }).getOne();
+        if (!agent) throw new NotFoundException('Agent not found');
+        const balance = new Decimal(agent.securityDepositAmount ?? 0);
+        const amount = new Decimal(request.amount);
+        if (amount.gt(balance)) throw new ConflictException('Security deposit balance changed; this request cannot be paid');
+        agent.securityDepositAmount = balance.minus(amount).toFixed(2);
+        if (new Decimal(agent.securityDepositAmount).lte(0)) agent.securityDepositApprovedAt = null;
+        await users.save(agent);
+        request.status = SecurityDepositReturnStatus.APPROVED;
+      } else {
+        request.status = SecurityDepositReturnStatus.REJECTED;
+      }
+      request.adminId = admin.id;
+      request.processedDate = new Date();
+      request.adminRemarks = remarks?.trim() || null;
+      return repo.save(request);
+    });
+    await this.audit.record({ actorUserId: admin.id, targetUserId: updated.agentId, action: decision === 'approve' ? 'SECURITY_DEPOSIT_RETURN_APPROVED' : 'SECURITY_DEPOSIT_RETURN_REJECTED', module: 'security_deposits', description: `${decision === 'approve' ? 'Approved' : 'Rejected'} security deposit return #${id} for ৳${updated.amount}${updated.adminRemarks ? `: ${updated.adminRemarks}` : ''}`, newValues: { requestId: id, amount: updated.amount, status: updated.status, remarks: updated.adminRemarks } });
+    return updated;
   }
 
   async review(admin: AuthenticatedUser, id: number, decision: 'approve' | 'reject', reason?: string) {

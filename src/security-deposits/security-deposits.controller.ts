@@ -8,7 +8,9 @@ import { PermissionsGuard } from '../common/guards/permissions.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { CreateSecurityDepositPaymentDto, RejectSecurityDepositPaymentDto } from './dto/security-deposit.dto.js';
+import { CreateSecurityDepositReturnDto, ProcessSecurityDepositReturnDto } from './dto/security-deposit-return.dto.js';
 import { SecurityDepositsService } from './security-deposits.service.js';
+import { SecurityDepositReturnStatus } from './entities/security-deposit-return.entity.js';
 
 @ApiTags('Agent security deposits')
 @ApiBearerAuth('bearer')
@@ -31,6 +33,51 @@ export class SecurityDepositsController {
   async history(@CurrentUser() user: AuthenticatedUser) {
     const data = await this.service.agentContext(user.id);
     return { success: true, data: data.history };
+  }
+
+  @Get('agent/security-deposit/returns')
+  @Roles(RoleName.AGENT)
+  @RequirePermissions('mfs_transactions.view')
+  async returnContext(@CurrentUser() user: AuthenticatedUser) {
+    return { success: true, data: await this.service.agentReturnContext(user.id) };
+  }
+
+  @Post('agent/security-deposit/returns')
+  @ApiSecurity('csrf')
+  @Roles(RoleName.AGENT)
+  @RequirePermissions('mfs_transactions.create')
+  async requestReturn(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateSecurityDepositReturnDto) {
+    return { success: true, message: 'Security deposit return request submitted for admin review', data: await this.service.requestReturn(user.id, dto) };
+  }
+
+  @Get('admin/security-deposit/returns')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('users.view')
+  async listReturns(@Query('status') status?: SecurityDepositReturnStatus) {
+    return { success: true, data: await this.service.listAdminReturns(status) };
+  }
+
+  @Get('admin/security-deposit/balances')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('users.view')
+  async listDepositBalances() {
+    return { success: true, data: await this.service.listAdminDepositBalances() };
+  }
+
+  @Post('admin/security-deposit/returns/:id/approve')
+  @ApiSecurity('csrf')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('users.update')
+  async approveReturn(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ProcessSecurityDepositReturnDto) {
+    return { success: true, message: 'Security deposit returned; amount removed from the agent deposit balance', data: await this.service.reviewReturn(admin, id, 'approve', dto.adminRemarks) };
+  }
+
+  @Post('admin/security-deposit/returns/:id/reject')
+  @ApiSecurity('csrf')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('users.update')
+  async rejectReturn(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ProcessSecurityDepositReturnDto) {
+    return { success: true, message: 'Security deposit return request rejected', data: await this.service.reviewReturn(admin, id, 'reject', dto.adminRemarks) };
   }
 
   @Post('agent/security-deposit/payments')
