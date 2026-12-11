@@ -11,6 +11,7 @@ import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
 import { AgentPaymentAccountsModule } from './agent-payment-accounts/agent-payment-accounts.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ContactInquiriesModule } from './contact-inquiries/contact-inquiries.module.js';
+import { CommissionsModule } from './commissions/commissions.module.js';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CsrfGuard } from './common/guards/csrf.guard.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
@@ -57,6 +58,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     RedisCacheModule,
     AuthModule,
+    CommissionsModule,
     UsersModule,
     PermissionsModule,
     SessionsModule,
