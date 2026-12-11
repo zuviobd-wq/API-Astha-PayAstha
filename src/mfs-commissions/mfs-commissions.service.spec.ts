@@ -68,6 +68,103 @@ describe('MfsCommissionsService (Model B)', () => {
     );
   });
 
+  it('uses the deposit-inclusive stored balance once when calculating backend cash limits', async () => {
+    const makeAggregateQuery = (total: string) => {
+      const query = {
+        where: vi.fn(() => query),
+        andWhere: vi.fn(() => query),
+        select: vi.fn(() => query),
+        getRawOne: vi.fn().mockResolvedValue({ total }),
+      };
+      return query;
+    };
+    const transactionQueries = [makeAggregateQuery('300.00'), makeAggregateQuery('200.00')];
+    const manager = {
+      getRepository: (entity: { name: string }) => {
+        if (entity.name === 'AgentBalance') return { findOne: vi.fn().mockResolvedValue({ balance: '1000.00' }) };
+        if (entity.name === 'MfsTransaction') return {
+          createQueryBuilder: vi.fn(() => transactionQueries.shift()),
+        };
+        if (entity.name === 'MfsCommissionSetting') return { findOne: vi.fn().mockResolvedValue(null) };
+        return {};
+      },
+    };
+    const dataSource = {
+      manager,
+      getRepository: (entity: { name: string }) => {
+        if (entity.name === 'User') return {
+          findOne: vi.fn().mockResolvedValue({
+            id: 2,
+            fullName: 'Agent One',
+            status: 'ACTIVE',
+            agentCategory: AgentCategory.A,
+            agentCategoryId: 4,
+            securityDepositAmount: '20000.00',
+            securityDepositApprovedAt: new Date('2026-12-01T00:00:00.000Z'),
+            role: { name: 'AGENT' },
+          }),
+        };
+        if (entity.name === 'InvestmentPlan') return {
+          findOne: vi.fn().mockResolvedValue({
+            id: 4,
+            name: 'Category A',
+            categoryTier: CategoryTier.A,
+            minAmount: '1.00',
+            maxAmount: '50000.00',
+            cashInRate: '0.00',
+            cashOutRate: '0.00',
+          }),
+        };
+        return {};
+      },
+    };
+    const service = new MfsCommissionsService(
+      {} as never, {} as never, {} as never, {} as never, {} as never,
+      {} as never, {} as never, dataSource as never, {} as never,
+    );
+
+    const limits = await service.getAdminAgentCashOperationLimits(2, new Date('2026-12-09T04:00:00Z'));
+
+    expect(limits.availableBalance).toBe('1000.00');
+    expect(limits.maximumCashInAmount).toBe('18700.00');
+    expect(limits.maximumCashOutAmount).toBe('800.00');
+    expect(limits).not.toHaveProperty('securityDepositAmount');
+  });
+
+  it('requires private proof before approving an admin cash operation request', async () => {
+    const transaction = {
+      id: 27,
+      status: MfsTransactionStatus.PENDING,
+      isAdminCashOperationRequest: true,
+      proofSubmittedAt: null,
+      proofMessageId: null,
+      paymentScreenshotUrl: null,
+    };
+    const txRepo = {
+      createQueryBuilder: () => ({
+        setLock: () => ({
+          where: () => ({ getOne: vi.fn().mockResolvedValue(transaction) }),
+        }),
+      }),
+    };
+    const dataSource = {
+      transaction: vi.fn(async (callback) => callback({
+        getRepository: (entity: { name: string }) => entity.name === 'MfsTransaction' ? txRepo : {},
+      })),
+    };
+    const service = new MfsCommissionsService(
+      {} as never, {} as never, {} as never, {} as never, {} as never,
+      {} as never, {} as never, dataSource as never, {} as never,
+    );
+
+    await expect(service.verifyAndCompleteTransaction(
+      adminActor,
+      transaction.id,
+      {},
+      meta,
+    )).rejects.toThrow('The agent must submit payment proof before approval');
+  });
+
   it('credits admin Cash-in immediately and records an acknowledgement request', async () => {
     const agentBalance = { agentId: 2, balance: '100.00', reservedBalance: '0.00' };
     const balanceLedgerSave = vi.fn(async (entry) => entry);

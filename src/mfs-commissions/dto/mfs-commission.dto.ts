@@ -169,6 +169,82 @@ export class CreateAdminCashInDto {
   notes?: string;
 }
 
+export class CreateAdminCashOperationRequestDto {
+  @ApiProperty({ enum: MfsTransactionType })
+  @IsEnum(MfsTransactionType)
+  transactionType: MfsTransactionType;
+
+  @ApiProperty({ example: 4 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  categoryId: number;
+
+  @ApiProperty({ example: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  paymentMethodId: number;
+
+  @ApiProperty({ example: 10000 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(999999999999.99)
+  amount: number;
+
+  @ApiProperty({ example: '017XXXXXXXX' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  destinationPaymentNumber: string;
+
+  @ApiProperty({ example: 20, description: 'Deadline duration in minutes (1-1440)' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  deadlineMinutes: number;
+
+  @ApiProperty({ example: 'admin-cash-operation-uuid' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  idempotencyKey: string;
+
+  @ApiPropertyOptional({ example: 'Applicable commission follows the assigned category rate.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  commissionNote?: string;
+
+  @ApiPropertyOptional({ example: 'Please complete this request and upload the payment proof.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class SubmitAdminCashOperationProofDto {
+  @ApiPropertyOptional({ example: '017XXXXXXXX' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  senderAccountNumber?: string;
+
+  @ApiPropertyOptional({ example: 'TXN123456' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  agentTransactionId?: string;
+
+  @ApiPropertyOptional({ example: 'Payment sent as requested.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  message?: string;
+}
+
 export class RejectAgentCashInRequestDto {
   @ApiProperty({ example: 'Payment reference could not be verified.' })
   @IsString()

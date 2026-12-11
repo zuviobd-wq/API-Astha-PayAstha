@@ -38,12 +38,15 @@ import {
 import {
   CreateMfsTransactionMessageDto,
 } from './dto/create-mfs-transaction-message.dto.js';
+import { MfsTransactionChatGateway } from './mfs-transaction-chat.gateway.js';
 import {
   CreateAdminCashInDto,
+  CreateAdminCashOperationRequestDto,
   CreateMfsTransactionDto,
   CreateAdminCashOutDto,
   CreateAgentCashInRequestDto,
   RejectAgentCashInRequestDto,
+  SubmitAdminCashOperationProofDto,
   UpdateMfsTransactionStatusDto,
   UpdatePaymentChannelDto,
   UpsertMfsCommissionSettingDto,
@@ -62,7 +65,10 @@ interface UploadedMfsImage {
 @UseGuards(RolesGuard, PermissionsGuard)
 @Controller('api/v1')
 export class MfsCommissionsController {
-  constructor(private readonly mfsService: MfsCommissionsService) {}
+  constructor(
+    private readonly mfsService: MfsCommissionsService,
+    private readonly transactionChatGateway: MfsTransactionChatGateway,
+  ) {}
 
   // ==================== AGENT ENDPOINTS ====================
 
@@ -191,6 +197,66 @@ export class MfsCommissionsController {
   async listMyAdminBalanceOperations(@CurrentUser() user: AuthenticatedUser) {
     const data = await this.mfsService.listMyAdminBalanceOperations(user.id);
     return { success: true, message: 'Admin balance operations loaded', data };
+  }
+
+  @Get('agent/admin-cash-operation-requests')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiOperation({ summary: 'List active admin cash operation requests for the signed-in agent' })
+  async listMyAdminCashOperationRequests(@CurrentUser() user: AuthenticatedUser) {
+    const data = await this.mfsService.listMyAdminCashOperationRequests(user.id);
+    return { success: true, message: 'Cash operation requests loaded', data };
+  }
+
+  @Post('agent/admin-cash-operation-requests/:id/proof')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiSecurity('csrf')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('attachment', {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+        callback(new BadRequestException('Attachment must be PNG, JPG, or WEBP.'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  @ApiOperation({ summary: 'Submit private payment proof for an admin cash operation request' })
+  async submitAdminCashOperationProof(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SubmitAdminCashOperationProofDto,
+    @UploadedFile() file: UploadedMfsImage | undefined,
+    @Req() req: Request,
+  ) {
+    const result = await this.mfsService.submitAdminCashOperationProof(actor, id, dto, file, {
+      ipAddress: extractClientIp(req),
+      userAgent: extractUserAgent(req),
+    });
+    this.transactionChatGateway.publishMessage(result.message);
+    this.transactionChatGateway.publishCashOperationProof(result.transaction);
+    return { success: true, message: 'Payment proof submitted for admin review', data: result.transaction };
+  }
+
+  @Get('agent/cash-operation-requests/:id/proof')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  async getAgentCashOperationProof(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Res() response: Response,
+  ) {
+    const file = await this.mfsService.getAdminCashOperationProof(actor, id);
+    response.set({
+      'Content-Type': file.mimeType,
+      'Content-Length': file.buffer.length.toString(),
+      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.send(file.buffer);
   }
 
   @Post('agent/admin-balance-operations/:id/acknowledge')
@@ -334,6 +400,113 @@ export class MfsCommissionsController {
     return { success: true, message: 'Cash-in requests loaded', data };
   }
 
+  @Get('admin/cash-operation-requests')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: list cash-in and cash-out requests awaiting review' })
+  async listAdminCashOperationRequests(
+    @Query('status') status?: MfsTransactionStatus,
+    @Query('agentId') agentId?: string,
+    @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.mfsService.listTransactions({
+      adminCashOperationRequestOnly: true,
+      status,
+      agentId: agentId ? Number(agentId) : undefined,
+      transactionType,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return { success: true, message: 'Cash operation requests loaded', data };
+  }
+
+  @Post('admin/agents/:agentId/cash-operation-requests')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Admin: create an agent cash-in or cash-out request' })
+  async createAdminCashOperationRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('agentId', ParseIntPipe) agentId: number,
+    @Body() dto: CreateAdminCashOperationRequestDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.createAdminCashOperationRequest(user, agentId, dto, {
+      ipAddress: extractClientIp(req),
+      userAgent: extractUserAgent(req),
+    });
+    this.transactionChatGateway.publishCashOperationRequest(data);
+    return { success: true, message: 'Cash operation request sent to the agent', data };
+  }
+
+  @Get('admin/agents/:agentId/cash-operation-limits')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: get current backend-calculated cash operation limits for an agent' })
+  async getAdminAgentCashOperationLimits(@Param('agentId', ParseIntPipe) agentId: number) {
+    const data = await this.mfsService.getAdminAgentCashOperationLimits(agentId);
+    return { success: true, message: 'Cash operation limits loaded', data };
+  }
+
+  @Post('admin/cash-operation-requests/:id/approve')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.verify')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Admin: approve payment proof and post cash operation to the ledger' })
+  async approveAdminCashOperationRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: VerifyMfsTransactionDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.verifyAndCompleteTransaction(user, id, dto, {
+      ipAddress: extractClientIp(req),
+      userAgent: extractUserAgent(req),
+    }, new Date(), true);
+    this.transactionChatGateway.publishCashOperationDecision(data);
+    return { success: true, message: 'Cash operation request approved and ledger updated', data };
+  }
+
+  @Post('admin/cash-operation-requests/:id/reject')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.verify')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Admin: reject a cash operation request with a reason' })
+  async rejectAdminCashOperationRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RejectAgentCashInRequestDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.mfsService.rejectAdminCashOperationRequest(user, id, dto, {
+      ipAddress: extractClientIp(req),
+      userAgent: extractUserAgent(req),
+    });
+    this.transactionChatGateway.publishCashOperationDecision(data);
+    return { success: true, message: 'Cash operation request rejected', data };
+  }
+
+  @Get('admin/cash-operation-requests/:id/proof')
+  @Roles(RoleName.ADMIN)
+  @RequirePermissions('mfs_transactions.manage')
+  async getAdminCashOperationProof(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Res() response: Response,
+  ) {
+    const file = await this.mfsService.getAdminCashOperationProof(actor, id);
+    response.set({
+      'Content-Type': file.mimeType,
+      'Content-Length': file.buffer.length.toString(),
+      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.send(file.buffer);
+  }
+
   @Post('admin/cash-in-requests/:id/approve')
   @Roles(RoleName.ADMIN)
   @RequirePermissions('mfs_transactions.verify')
@@ -419,6 +592,7 @@ export class MfsCommissionsController {
     @UploadedFile() file: UploadedMfsImage | undefined,
   ) {
     const data = await this.mfsService.sendTransactionMessage(actor, transactionId, dto, file);
+    this.transactionChatGateway.publishMessage(data);
     return { success: true, message: 'Transaction message sent', data };
   }
 
@@ -475,6 +649,7 @@ export class MfsCommissionsController {
     @UploadedFile() file: UploadedMfsImage | undefined,
   ) {
     const data = await this.mfsService.sendTransactionMessage(actor, transactionId, dto, file);
+    this.transactionChatGateway.publishMessage(data);
     return { success: true, message: 'Transaction message sent', data };
   }
 
@@ -668,6 +843,9 @@ export class MfsCommissionsController {
       dto,
       { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) },
     );
+    if (data.isAdminCashOperationRequest) {
+      this.transactionChatGateway.publishCashOperationDecision(data);
+    }
     return {
       success: true,
       message: 'Transaction verified and commission credited',

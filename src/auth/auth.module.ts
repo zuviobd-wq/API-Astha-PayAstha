@@ -40,6 +40,6 @@ import { LocalStrategy } from './strategies/local.strategy.js';
     JwtAccessStrategy,
     JwtRefreshStrategy,
   ],
-  exports: [AuthService],
+  exports: [AuthService, JwtModule, JwtAccessStrategy],
 })
 export class AuthModule {}

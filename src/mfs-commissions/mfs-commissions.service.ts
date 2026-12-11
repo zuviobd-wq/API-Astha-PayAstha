@@ -7,7 +7,7 @@ import {
 import { randomInt, randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
-import { DataSource, IsNull, Not, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { AuditLog } from '../audit-logs/entities/audit-log.entity.js';
 import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
@@ -46,8 +46,10 @@ import type {
   CreateMfsTransactionDto,
   CreateAdminCashInDto,
   CreateAdminCashOutDto,
+  CreateAdminCashOperationRequestDto,
   CreateAgentCashInRequestDto,
   RejectAgentCashInRequestDto,
+  SubmitAdminCashOperationProofDto,
   UpdateMfsTransactionStatusDto,
   UpdatePaymentChannelDto,
   UpsertMfsCommissionSettingDto,
@@ -755,7 +757,7 @@ export class MfsCommissionsService {
       .getMany();
   }
 
-  private async getAccessibleTransaction(actor: AuthenticatedUser, transactionId: number) {
+  async getAccessibleTransaction(actor: AuthenticatedUser, transactionId: number) {
     const transaction = await this.txRepo.findOne({ where: { id: transactionId } });
     if (!transaction || (actor.roleName !== RoleName.ADMIN && transaction.agentId !== actor.id)) {
       throw new NotFoundException('Transaction not found');
@@ -1003,6 +1005,469 @@ export class MfsCommissionsService {
       );
     }
     return globalDefault;
+  }
+
+  private async getAdminCashOperationDailyRemaining(
+    manager: import('typeorm').EntityManager,
+    agentId: number,
+    transactionType: MfsTransactionType,
+    now: Date,
+    excludeTransactionId?: number,
+  ): Promise<Decimal | null> {
+    const settings = manager.getRepository(MfsCommissionSetting);
+    const setting =
+      (await settings.findOne({ where: { agentId } })) ??
+      (await settings.findOne({ where: { agentId: IsNull() } }));
+    if (!setting?.isActive) return null;
+
+    const qb = manager.getRepository(MfsTransaction)
+      .createQueryBuilder('tx')
+      .where('tx.agentId = :agentId', { agentId })
+      .andWhere('tx.status IN (:...statuses)', {
+        statuses: [MfsTransactionStatus.PENDING, MfsTransactionStatus.PROCESSING, MfsTransactionStatus.COMPLETED],
+      })
+      .andWhere('tx.transactionDate >= :windowStart', {
+        windowStart: getWindowStart(setting.resetPolicy, now),
+      })
+      .andWhere('(tx.isAdminCashOperationRequest = false OR tx.status = :completed OR tx.deadlineAt > :now OR tx.proofSubmittedAt IS NOT NULL)', {
+        completed: MfsTransactionStatus.COMPLETED,
+        now,
+      });
+    if (excludeTransactionId !== undefined) {
+      qb.andWhere('tx.id != :excludeTransactionId', { excludeTransactionId });
+    }
+
+    const recent = await qb.getMany();
+    const cashInUsed = recent
+      .filter((tx) => tx.transactionType === MfsTransactionType.CASH_IN)
+      .reduce((sum, tx) => sum.plus(toDecimal(tx.amount)), new Decimal(0));
+    const cashOutUsed = recent
+      .filter((tx) => tx.transactionType === MfsTransactionType.CASH_OUT)
+      .reduce((sum, tx) => sum.plus(toDecimal(tx.amount)), new Decimal(0));
+
+    if (setting.limitMode === MfsLimitMode.SEPARATE) {
+      const used = transactionType === MfsTransactionType.CASH_IN ? cashInUsed : cashOutUsed;
+      const limit = toDecimal(
+        transactionType === MfsTransactionType.CASH_IN
+          ? setting.dailyCashInLimit ?? setting.dailyCombinedLimit
+          : setting.dailyCashOutLimit ?? setting.dailyCombinedLimit,
+      );
+      return Decimal.max(0, limit.minus(used));
+    }
+
+    return Decimal.max(0, toDecimal(setting.dailyCombinedLimit).minus(cashInUsed).minus(cashOutUsed));
+  }
+
+  private async getPendingAdminCashOperationAmount(
+    manager: import('typeorm').EntityManager,
+    agentId: number,
+    transactionType: MfsTransactionType,
+    now: Date,
+    excludeTransactionId?: number,
+  ): Promise<Decimal> {
+    const qb = manager.getRepository(MfsTransaction)
+      .createQueryBuilder('tx')
+      .where('tx.agentId = :agentId', { agentId })
+      .andWhere('tx.isAdminCashOperationRequest = true')
+      .andWhere('tx.transactionType = :transactionType', { transactionType })
+      .andWhere('tx.status IN (:...statuses)', {
+        statuses: [MfsTransactionStatus.PENDING, MfsTransactionStatus.PROCESSING],
+      })
+      .andWhere('(tx.deadlineAt > :now OR tx.proofSubmittedAt IS NOT NULL)', { now });
+    if (excludeTransactionId !== undefined) {
+      qb.andWhere('tx.id != :excludeTransactionId', { excludeTransactionId });
+    }
+    const raw = await qb
+      .select('COALESCE(SUM(tx.amount), 0)', 'total')
+      .getRawOne<{ total: string }>();
+    return toDecimal(raw?.total ?? 0);
+  }
+
+  private async getPendingCashInAmount(
+    manager: import('typeorm').EntityManager,
+    agentId: number,
+    now: Date,
+    excludeTransactionId?: number,
+  ): Promise<Decimal> {
+    const qb = manager.getRepository(MfsTransaction)
+      .createQueryBuilder('tx')
+      .where('tx.agentId = :agentId', { agentId })
+      .andWhere('tx.transactionType = :transactionType', { transactionType: MfsTransactionType.CASH_IN })
+      .andWhere('tx.status IN (:...statuses)', {
+        statuses: [MfsTransactionStatus.PENDING, MfsTransactionStatus.PROCESSING],
+      })
+      .andWhere('(tx.isAdminCashOperationRequest = false OR tx.deadlineAt > :now OR tx.proofSubmittedAt IS NOT NULL)', { now });
+    if (excludeTransactionId !== undefined) {
+      qb.andWhere('tx.id != :excludeTransactionId', { excludeTransactionId });
+    }
+    const raw = await qb
+      .select('COALESCE(SUM(tx.amount), 0)', 'total')
+      .getRawOne<{ total: string }>();
+    return toDecimal(raw?.total ?? 0);
+  }
+
+  async getAdminAgentCashOperationLimits(agentId: number, now = new Date()) {
+    const user = await this.dataSource.getRepository(User).findOne({
+      where: { id: agentId },
+      relations: ['role'],
+    });
+    if (
+      !user ||
+      user.status !== UserStatus.ACTIVE ||
+      ![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName)
+    ) {
+      throw new NotFoundException('Active agent not found');
+    }
+
+    const category = user.agentCategoryId
+      ? await this.dataSource.getRepository(InvestmentPlan).findOne({
+          where: { id: user.agentCategoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+        })
+      : null;
+    if (!category) throw new BadRequestException('The agent does not have an active service category');
+    this.assertAgentCategory(user, category);
+
+    const manager = this.dataSource.manager;
+    const account = await manager.getRepository(AgentBalance).findOne({ where: { agentId } });
+    // Approved security deposits are already credited to AgentBalance.balance. Do not add them again.
+    const availableBalance = toDecimal(account?.balance ?? 0);
+    const pendingCashIns = await this.getPendingCashInAmount(manager, agentId, now);
+    const pendingCashOuts = await this.getPendingAdminCashOperationAmount(
+      manager, agentId, MfsTransactionType.CASH_OUT, now,
+    );
+    const [cashInDailyRemaining, cashOutDailyRemaining] = await Promise.all([
+      this.getAdminCashOperationDailyRemaining(manager, agentId, MfsTransactionType.CASH_IN, now),
+      this.getAdminCashOperationDailyRemaining(manager, agentId, MfsTransactionType.CASH_OUT, now),
+    ]);
+
+    const depositLimit = toDecimal(user.securityDepositAmount ?? 0);
+    const hasApprovedDeposit = Boolean(user.securityDepositApprovedAt) && depositLimit.gt(0);
+    let maximumCashIn = hasApprovedDeposit
+      ? Decimal.max(0, depositLimit.minus(availableBalance).minus(pendingCashIns))
+      : new Decimal(0);
+    let maximumCashOut = Decimal.max(0, availableBalance.minus(pendingCashOuts));
+    maximumCashIn = Decimal.min(maximumCashIn, toDecimal(category.maxAmount));
+    maximumCashOut = Decimal.min(maximumCashOut, toDecimal(category.maxAmount));
+    if (cashInDailyRemaining !== null) maximumCashIn = Decimal.min(maximumCashIn, cashInDailyRemaining);
+    if (cashOutDailyRemaining !== null) maximumCashOut = Decimal.min(maximumCashOut, cashOutDailyRemaining);
+
+    return {
+      agent: {
+        id: user.id,
+        fullName: user.fullName,
+        agentCategory: user.agentCategory,
+      },
+      category: {
+        id: category.id,
+        name: category.name,
+        tier: category.categoryTier,
+        minAmount: category.minAmount,
+        maxAmount: category.maxAmount,
+        cashInRate: user.agentCategory === AgentCategory.B ? category.cashInRate : '0.00',
+        cashOutRate: user.agentCategory === AgentCategory.B ? category.cashOutRate : '0.00',
+      },
+      availableBalance: formatMoney(availableBalance),
+      maximumCashInAmount: formatMoney(maximumCashIn),
+      maximumCashOutAmount: formatMoney(maximumCashOut),
+      dailyCashInRemaining: cashInDailyRemaining === null ? null : formatMoney(cashInDailyRemaining),
+      dailyCashOutRemaining: cashOutDailyRemaining === null ? null : formatMoney(cashOutDailyRemaining),
+    };
+  }
+
+  async createAdminCashOperationRequest(
+    actor: AuthenticatedUser,
+    agentId: number,
+    dto: CreateAdminCashOperationRequestDto,
+    meta: RequestMeta,
+    now = new Date(),
+  ) {
+    const idempotencyKey = dto.idempotencyKey.trim();
+    const existing = await this.txRepo.findOne({ where: { idempotencyKey } });
+    if (existing) {
+      if (
+        existing.agentId === agentId &&
+        existing.performedById === actor.id &&
+        existing.isAdminCashOperationRequest &&
+        existing.transactionType === dto.transactionType &&
+        existing.categoryId === dto.categoryId &&
+        existing.paymentMethodId === dto.paymentMethodId &&
+        existing.amount === formatMoney(dto.amount)
+      ) return existing;
+      throw new ConflictException('Idempotency key has already been used for another operation');
+    }
+
+    try {
+      const result = await this.dataSource.transaction(async (manager) => {
+        const agent = await manager.getRepository(User).createQueryBuilder('user')
+          .innerJoinAndSelect('user.role', 'role')
+          .where('user.id = :agentId', { agentId })
+          .andWhere('user.status = :status', { status: UserStatus.ACTIVE })
+          .setLock('pessimistic_write')
+          .getOne();
+        if (!agent || ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName)) {
+          throw new NotFoundException('Active agent not found');
+        }
+
+        const category = await manager.getRepository(InvestmentPlan).findOne({
+          where: { id: dto.categoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+        });
+        if (!category) throw new BadRequestException('Selected category is not published');
+        this.assertAgentCategory(agent, category);
+        const paymentMethod = await manager.getRepository(PaymentMethod).findOne({
+          where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+        });
+        if (!paymentMethod) throw new BadRequestException('Selected payment method is not active');
+
+        const amount = toDecimal(dto.amount);
+        if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
+          throw new BadRequestException(
+            `Amount must be between ৳${formatMoney(category.minAmount)} and ৳${formatMoney(category.maxAmount)}`,
+          );
+        }
+        const balance = await this.lockAgentBalance(manager, agentId);
+        const pendingAmount = dto.transactionType === MfsTransactionType.CASH_IN
+          ? await this.getPendingCashInAmount(manager, agentId, now)
+          : await this.getPendingAdminCashOperationAmount(manager, agentId, dto.transactionType, now);
+        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
+          manager, agentId, dto.transactionType, now,
+        );
+        let maximum = dto.transactionType === MfsTransactionType.CASH_IN
+          ? new Decimal(agent.securityDepositApprovedAt ? agent.securityDepositAmount ?? 0 : 0)
+              .minus(toDecimal(balance.balance))
+              .minus(pendingAmount)
+          : toDecimal(balance.balance).minus(pendingAmount);
+        maximum = Decimal.max(0, Decimal.min(maximum, toDecimal(category.maxAmount)));
+        if (dailyRemaining !== null) maximum = Decimal.min(maximum, dailyRemaining);
+        if (amount.gt(maximum)) {
+          throw new BadRequestException(
+            `Amount exceeds the current maximum ${dto.transactionType === MfsTransactionType.CASH_IN ? 'cash-in' : 'cash-out'} of ৳${formatMoney(maximum)}. Refresh limits and try again.`,
+          );
+        }
+
+        const rate = agent.agentCategory === AgentCategory.B
+          ? dto.transactionType === MfsTransactionType.CASH_IN ? category.cashInRate : category.cashOutRate
+          : '0.00';
+        const commissionAmount = agent.agentCategory === AgentCategory.B
+          ? calculateDailyCommission(amount, rate)
+          : '0.00';
+        const transactionCode = this.generateTransactionCode();
+        const txRepo = manager.getRepository(MfsTransaction);
+        const tx = await txRepo.save(txRepo.create({
+          transactionCode,
+          agentId,
+          categoryId: category.id,
+          categoryTierSnapshot: category.categoryTier,
+          paymentChannelId: null,
+          paymentMethodId: paymentMethod.id,
+          channelCode: String(paymentMethod.methodName).toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 30),
+          transactionType: dto.transactionType,
+          amount: formatMoney(amount),
+          externalReferenceId: transactionCode,
+          customerReference: null,
+          senderAccountNumber: null,
+          paymentScreenshotUrl: null,
+          isAdminCashOperationRequest: true,
+          destinationPaymentNumber: dto.destinationPaymentNumber.trim(),
+          commissionNote: dto.commissionNote?.trim() || null,
+          deadlineAt: new Date(now.getTime() + dto.deadlineMinutes * 60_000),
+          proofSubmittedAt: null,
+          proofMessageId: null,
+          performedById: actor.id,
+          requiresAgentAcknowledgement: false,
+          agentAcknowledgedAt: null,
+          cycleNumber: await this.allocateCycleNumber(manager, agentId, dto.transactionType),
+          transactionDate: now,
+          verificationStatus: MfsVerificationStatus.UNVERIFIED,
+          status: MfsTransactionStatus.PENDING,
+          commissionRate: formatMoney(rate),
+          commissionAmount,
+          commissionGenerated: false,
+          notes: dto.notes?.trim() || null,
+          rejectionReason: null,
+          balanceBefore: null,
+          balanceAfter: null,
+          idempotencyKey,
+        }));
+
+        const title = dto.transactionType === MfsTransactionType.CASH_IN
+          ? 'New cash-in request'
+          : 'New cash-out request';
+        await this.createAgentNotification(
+          manager,
+          tx,
+          'ADMIN_CASH_OPERATION_REQUEST',
+          title,
+          `Admin requested ${dto.transactionType === MfsTransactionType.CASH_IN ? 'cash-in' : 'cash-out'} of ৳${tx.amount}. Complete the payment and submit proof by ${tx.deadlineAt?.toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} (Dhaka time).`,
+        );
+        await this.recordAdminFinancialAudit(
+          manager,
+          actor,
+          tx,
+          'ADMIN_CASH_OPERATION_REQUESTED',
+          `Created admin ${dto.transactionType.toLowerCase()} request ${tx.transactionCode} for agent #${agentId}`,
+          meta,
+        );
+        return tx;
+      });
+      return result;
+    } catch (error) {
+      const databaseError = error as { code?: string };
+      if (databaseError.code === '23505') {
+        const duplicate = await this.txRepo.findOne({ where: { idempotencyKey } });
+        if (duplicate?.agentId === agentId && duplicate?.performedById === actor.id && duplicate.isAdminCashOperationRequest) {
+          return duplicate;
+        }
+        throw new ConflictException('Duplicate cash operation request detected');
+      }
+      throw error;
+    }
+  }
+
+  async listMyAdminCashOperationRequests(agentId: number) {
+    return this.txRepo.find({
+      where: {
+        agentId,
+        isAdminCashOperationRequest: true,
+        status: In([MfsTransactionStatus.PENDING, MfsTransactionStatus.PROCESSING]),
+      },
+      relations: ['category', 'paymentMethod'],
+      order: { createdAt: 'DESC', id: 'DESC' },
+      take: 10,
+    });
+  }
+
+  async submitAdminCashOperationProof(
+    actor: AuthenticatedUser,
+    transactionId: number,
+    dto: SubmitAdminCashOperationProofDto,
+    file: TransactionMessageFile | undefined,
+    meta: RequestMeta,
+    now = new Date(),
+  ) {
+    if (!file) throw new BadRequestException('Attach a payment screenshot before submitting proof.');
+    if (!this.isValidTransactionMessageImage(file)) {
+      throw new BadRequestException('Attachment must be a valid PNG, JPG, or WEBP image.');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const txRepo = manager.getRepository(MfsTransaction);
+      const tx = await txRepo.createQueryBuilder('tx')
+        .setLock('pessimistic_write')
+        .where('tx.id = :transactionId', { transactionId })
+        .andWhere('tx.agentId = :agentId', { agentId: actor.id })
+        .andWhere('tx.isAdminCashOperationRequest = true')
+        .getOne();
+      if (!tx) throw new NotFoundException('Cash operation request not found');
+      if (tx.status !== MfsTransactionStatus.PENDING || tx.proofSubmittedAt) {
+        throw new ConflictException('This request is no longer waiting for payment proof.');
+      }
+      if (!tx.deadlineAt || tx.deadlineAt.getTime() <= now.getTime()) {
+        throw new BadRequestException('The payment deadline has passed. Contact the administrator for a new request.');
+      }
+
+      const details = [
+        'Payment proof submitted.',
+        dto.senderAccountNumber?.trim() ? `Sender account: ${dto.senderAccountNumber.trim()}` : null,
+        dto.agentTransactionId?.trim() ? `Transaction ID: ${dto.agentTransactionId.trim()}` : null,
+        dto.message?.trim() || null,
+      ].filter(Boolean).join('\n');
+      const messageRepo = manager.getRepository(MfsTransactionMessage);
+      const message = await messageRepo.save(messageRepo.create({
+        transactionId: tx.id,
+        senderId: actor.id,
+        senderName: actor.fullName,
+        senderRole: actor.roleName,
+        content: details,
+        attachmentData: file.buffer,
+        attachmentMimeType: file.mimetype,
+        attachmentFileName: basename(file.originalname).replace(/[^\w.-]/g, '_').slice(0, 255),
+        readAt: null,
+      }));
+
+      tx.status = MfsTransactionStatus.PROCESSING;
+      tx.verificationStatus = MfsVerificationStatus.UNVERIFIED;
+      tx.senderAccountNumber = dto.senderAccountNumber?.trim() || null;
+      tx.customerReference = dto.agentTransactionId?.trim() || null;
+      tx.paymentScreenshotUrl = `/api/v1/agent/cash-operation-requests/${tx.id}/proof`;
+      tx.proofSubmittedAt = now;
+      tx.proofMessageId = message.id;
+      const saved = await txRepo.save(tx);
+      await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
+        actorUserId: actor.id,
+        targetUserId: actor.id,
+        action: 'ADMIN_CASH_OPERATION_PROOF_SUBMITTED',
+        module: 'agent_balance_cycle',
+        description: `Submitted payment proof for admin ${tx.transactionType.toLowerCase()} request ${tx.transactionCode}`,
+        oldValues: null,
+        newValues: {
+          transactionId: tx.id,
+          transactionCode: tx.transactionCode,
+          agentTransactionId: tx.customerReference,
+          senderAccountNumber: tx.senderAccountNumber,
+        },
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      }));
+      return {
+        transaction: saved,
+        message: {
+          ...message,
+          attachmentData: undefined,
+          attachmentUrl: `/api/v1/agent/mfs/transactions/${tx.id}/messages/${message.id}/attachment`,
+        },
+      };
+    });
+  }
+
+  async getAdminCashOperationProof(actor: AuthenticatedUser, transactionId: number) {
+    const transaction = await this.txRepo.findOne({
+      where: { id: transactionId, isAdminCashOperationRequest: true },
+    });
+    if (!transaction?.proofMessageId) throw new NotFoundException('Payment proof not found');
+    return this.getTransactionMessageAttachment(actor, transactionId, transaction.proofMessageId);
+  }
+
+  async rejectAdminCashOperationRequest(
+    actor: AuthenticatedUser,
+    transactionId: number,
+    dto: RejectAgentCashInRequestDto,
+    meta: RequestMeta,
+  ) {
+    return this.dataSource.transaction(async (manager) => {
+      const txRepo = manager.getRepository(MfsTransaction);
+      const tx = await txRepo.createQueryBuilder('tx')
+        .setLock('pessimistic_write')
+        .where('tx.id = :transactionId', { transactionId })
+        .andWhere('tx.isAdminCashOperationRequest = true')
+        .getOne();
+      if (!tx) throw new NotFoundException('Cash operation request not found');
+      if (![MfsTransactionStatus.PENDING, MfsTransactionStatus.PROCESSING].includes(tx.status)) {
+        throw new ConflictException(`This request is already ${tx.status.toLowerCase()}.`);
+      }
+
+      tx.status = MfsTransactionStatus.REJECTED;
+      tx.verificationStatus = MfsVerificationStatus.FAILED;
+      tx.rejectionReason = dto.reason.trim();
+      tx.verifiedById = actor.id;
+      tx.verifiedAt = new Date();
+      const saved = await txRepo.save(tx);
+      await this.createAgentNotification(
+        manager,
+        saved,
+        'ADMIN_CASH_OPERATION_REJECTED',
+        `${tx.transactionType === MfsTransactionType.CASH_IN ? 'Cash-in' : 'Cash-out'} request rejected`,
+        `Your ${tx.transactionType.toLowerCase()} request of ৳${tx.amount} was rejected. ${tx.rejectionReason}`,
+      );
+      await this.recordAdminFinancialAudit(
+        manager,
+        actor,
+        saved,
+        'ADMIN_CASH_OPERATION_REJECTED',
+        `Rejected admin ${tx.transactionType.toLowerCase()} request ${tx.transactionCode}`,
+        meta,
+      );
+      return saved;
+    });
   }
 
   async listSettings() {
@@ -1379,7 +1844,7 @@ export class MfsCommissionsService {
     meta: RequestMeta,
   ) {
     const request = await this.txRepo.findOne({ where: { id: transactionId } });
-    if (!request || request.paymentMethodId == null || request.transactionType !== MfsTransactionType.CASH_IN) {
+    if (!request || request.isAdminCashOperationRequest || request.paymentMethodId == null || request.transactionType !== MfsTransactionType.CASH_IN) {
       throw new NotFoundException('Cash-in request not found');
     }
     return this.verifyAndCompleteTransaction(actor, transactionId, dto, meta);
@@ -1392,7 +1857,7 @@ export class MfsCommissionsService {
     meta: RequestMeta,
   ) {
     const request = await this.txRepo.findOne({ where: { id: transactionId } });
-    if (!request || request.paymentMethodId === null || request.transactionType !== MfsTransactionType.CASH_IN) {
+    if (!request || request.isAdminCashOperationRequest || request.paymentMethodId === null || request.transactionType !== MfsTransactionType.CASH_IN) {
       throw new NotFoundException('Cash-in request not found');
     }
     return this.updateTransactionStatus(actor, transactionId, {
@@ -1406,6 +1871,8 @@ export class MfsCommissionsService {
     transactionId: number,
     dto: VerifyMfsTransactionDto,
     meta: RequestMeta,
+    now = new Date(),
+    requireAdminCashOperationRequest = false,
   ) {
     const result = await this.dataSource.transaction(async (manager) => {
       const txRepo = manager.getRepository(MfsTransaction);
@@ -1417,6 +1884,9 @@ export class MfsCommissionsService {
 
       if (!tx) {
         throw new NotFoundException('MFS transaction not found');
+      }
+      if (requireAdminCashOperationRequest && !tx.isAdminCashOperationRequest) {
+        throw new NotFoundException('Cash operation request not found');
       }
 
       if (
@@ -1444,7 +1914,55 @@ export class MfsCommissionsService {
         throw new ConflictException(`Cannot complete transaction in ${tx.status} status`);
       }
 
-      if (tx.paymentMethodId != null) {
+      if (tx.isAdminCashOperationRequest) {
+        if (!tx.proofSubmittedAt || !tx.proofMessageId || !tx.paymentScreenshotUrl) {
+          throw new BadRequestException('The agent must submit payment proof before approval');
+        }
+        if (
+          !tx.deadlineAt ||
+          tx.proofSubmittedAt.getTime() > tx.deadlineAt.getTime()
+        ) {
+          throw new ConflictException('This request expired before the agent submitted proof');
+        }
+        const agent = await manager.getRepository(User).createQueryBuilder('user')
+          .innerJoinAndSelect('user.role', 'role')
+          .where('user.id = :agentId', { agentId: tx.agentId })
+          .setLock('pessimistic_write')
+          .getOne();
+        const category = tx.categoryId === null ? null : await manager.getRepository(InvestmentPlan).findOne({
+          where: { id: tx.categoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+        });
+        if (
+          !agent ||
+          agent.status !== UserStatus.ACTIVE ||
+          ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName) ||
+          !category
+        ) {
+          throw new BadRequestException('The agent or service category is no longer active');
+        }
+        this.assertAgentCategory(agent, category);
+        const balance = await this.lockAgentBalance(manager, tx.agentId);
+        const pending = tx.transactionType === MfsTransactionType.CASH_IN
+          ? await this.getPendingCashInAmount(manager, tx.agentId, now, tx.id)
+          : await this.getPendingAdminCashOperationAmount(manager, tx.agentId, tx.transactionType, now, tx.id);
+        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
+          manager, tx.agentId, tx.transactionType, now, tx.id,
+        );
+        let currentMaximum = tx.transactionType === MfsTransactionType.CASH_IN
+          ? new Decimal(agent.securityDepositApprovedAt ? agent.securityDepositAmount ?? 0 : 0)
+              .minus(toDecimal(balance.balance))
+              .minus(pending)
+          : toDecimal(balance.balance).minus(pending);
+        currentMaximum = Decimal.max(0, Decimal.min(currentMaximum, toDecimal(category.maxAmount)));
+        if (dailyRemaining !== null) currentMaximum = Decimal.min(currentMaximum, dailyRemaining);
+        if (toDecimal(tx.amount).gt(currentMaximum)) {
+          throw new ConflictException(
+            `Agent limits changed. The request can no longer be approved; current maximum is ৳${formatMoney(currentMaximum)}.`,
+          );
+        }
+      }
+
+      if (tx.paymentMethodId != null && !tx.isAdminCashOperationRequest) {
         const category = tx.categoryId === null ? null : await manager.getRepository(InvestmentPlan).findOne({ where: { id: tx.categoryId } });
         if (!category || category.categoryTier !== CategoryTier.A || tx.categoryTierSnapshot !== CategoryTier.A) {
           throw new BadRequestException('Cash-in request category is no longer eligible for the Tier A balance cycle');
@@ -1471,7 +1989,7 @@ export class MfsCommissionsService {
       tx.commissionAmount = commissionAmount;
       tx.commissionGenerated = true;
       tx.verifiedById = actor.id;
-      tx.verifiedAt = new Date();
+      tx.verifiedAt = now;
       if (tx.paymentMethodId != null) tx.performedById = actor.id;
       const savedTx = await txRepo.save(tx);
 
@@ -1480,19 +1998,21 @@ export class MfsCommissionsService {
           await this.applyBalanceChange(
             manager,
             savedTx,
-            'CASH_IN_CREDIT',
+            savedTx.isAdminCashOperationRequest ? 'ADMIN_CASH_IN' : 'CASH_IN_CREDIT',
             toDecimal(savedTx.amount),
             new Decimal(0),
-            `Cash-in credited to agent balance for ${savedTx.transactionCode}`,
+            `${savedTx.isAdminCashOperationRequest ? 'Admin cash-in' : 'Cash-in'} credited to agent balance for ${savedTx.transactionCode}`,
           );
         } else {
           await this.applyBalanceChange(
             manager,
             savedTx,
-            'CASH_OUT_SETTLEMENT',
-            new Decimal(0),
-            toDecimal(savedTx.amount).negated(),
-            `Cash-out settled from reserved balance for ${savedTx.transactionCode}`,
+            savedTx.isAdminCashOperationRequest ? 'ADMIN_CASH_OUT' : 'CASH_OUT_SETTLEMENT',
+            savedTx.isAdminCashOperationRequest ? toDecimal(savedTx.amount).negated() : new Decimal(0),
+            savedTx.isAdminCashOperationRequest ? new Decimal(0) : toDecimal(savedTx.amount).negated(),
+            savedTx.isAdminCashOperationRequest
+              ? `Admin cash-out completed for ${savedTx.transactionCode}`
+              : `Cash-out settled from reserved balance for ${savedTx.transactionCode}`,
           );
         }
       }
@@ -1560,7 +2080,24 @@ export class MfsCommissionsService {
         );
       }
 
-      if (savedTx.paymentMethodId !== null) {
+      if (savedTx.isAdminCashOperationRequest) {
+        const isCashIn = savedTx.transactionType === MfsTransactionType.CASH_IN;
+        await this.createAgentNotification(
+          manager,
+          savedTx,
+          'ADMIN_CASH_OPERATION_APPROVED',
+          `${isCashIn ? 'Cash-in' : 'Cash-out'} request approved`,
+          `Your ${isCashIn ? 'cash-in' : 'cash-out'} request of ৳${savedTx.amount} has been approved. The balance and applicable commission have been updated.`,
+        );
+        await this.recordAdminFinancialAudit(
+          manager,
+          actor,
+          savedTx,
+          'ADMIN_CASH_OPERATION_APPROVED',
+          `Approved admin ${savedTx.transactionType.toLowerCase()} request ${savedTx.transactionCode}`,
+          meta,
+        );
+      } else if (savedTx.paymentMethodId !== null) {
         await this.createAgentNotification(
           manager,
           savedTx,
@@ -1623,6 +2160,9 @@ export class MfsCommissionsService {
         throw new BadRequestException(
           'Use the /verify endpoint to mark a transaction COMPLETED and generate commission',
         );
+      }
+      if (tx.isAdminCashOperationRequest) {
+        throw new BadRequestException('Use the cash operation request approve or reject endpoint');
       }
 
       const wasCommissionGenerated = tx.commissionGenerated;
@@ -1990,6 +2530,7 @@ export class MfsCommissionsService {
     dateTo?: string;
     paymentMethodId?: number;
     cashInRequestOnly?: boolean;
+    adminCashOperationRequestOnly?: boolean;
     search?: string;
     page?: number;
     limit?: number;
@@ -2039,7 +2580,11 @@ export class MfsCommissionsService {
       });
     }
     if (options.paymentMethodId) qb.andWhere('tx.paymentMethodId = :paymentMethodId', { paymentMethodId: options.paymentMethodId });
-    if (options.cashInRequestOnly) qb.andWhere("tx.categoryTierSnapshot = 'A'");
+    if (options.cashInRequestOnly) {
+      qb.andWhere("tx.categoryTierSnapshot = 'A'")
+        .andWhere('tx.isAdminCashOperationRequest = false');
+    }
+    if (options.adminCashOperationRequestOnly) qb.andWhere('tx.isAdminCashOperationRequest = true');
     if (options.search?.trim()) {
       qb.andWhere('(tx.transactionCode ILIKE :search OR tx.externalReferenceId ILIKE :search)', { search: `%${options.search.trim()}%` });
     }

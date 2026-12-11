@@ -23,6 +23,12 @@ import { PaymentMethod } from '../../payment-methods/entities/payment-method.ent
 @Index('IDX_MFS_TX_AGENT_DATE_TYPE', ['agentId', 'transactionDate', 'transactionType'])
 @Index('IDX_MFS_TX_STATUS_VERIFICATION', ['status', 'verificationStatus'])
 @Index('IDX_MFS_TX_CATEGORY_CREATED', ['categoryId', 'createdAt'])
+@Index('IDX_MFS_TX_ADMIN_CASH_REQUEST', [
+  'isAdminCashOperationRequest',
+  'status',
+  'deadlineAt',
+  'agentId',
+])
 export class MfsTransaction {
   @PrimaryGeneratedColumn('increment')
   id: number;
@@ -66,6 +72,24 @@ export class MfsTransaction {
 
   @Column({ name: 'payment_screenshot_url', type: 'varchar', length: 500, nullable: true })
   paymentScreenshotUrl: string | null;
+
+  @Column({ name: 'is_admin_cash_operation_request', type: 'boolean', default: false })
+  isAdminCashOperationRequest: boolean;
+
+  @Column({ name: 'destination_payment_number', type: 'varchar', length: 80, nullable: true })
+  destinationPaymentNumber: string | null;
+
+  @Column({ name: 'commission_note', type: 'text', nullable: true })
+  commissionNote: string | null;
+
+  @Column({ name: 'deadline_at', type: 'timestamptz', nullable: true })
+  deadlineAt: Date | null;
+
+  @Column({ name: 'proof_submitted_at', type: 'timestamptz', nullable: true })
+  proofSubmittedAt: Date | null;
+
+  @Column({ name: 'proof_message_id', type: 'integer', nullable: true })
+  proofMessageId: number | null;
 
   @Column({ name: 'performed_by_id', type: 'integer', nullable: true })
   performedById: number | null;

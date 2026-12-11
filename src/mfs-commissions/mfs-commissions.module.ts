@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from '../auth/auth.module.js';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { Commission } from '../commissions/entities/commission.entity.js';
 import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
@@ -20,9 +21,11 @@ import { TransactionCommission } from './entities/transaction-commission.entity.
 import { TransactionVerification } from './entities/transaction-verification.entity.js';
 import { MfsCommissionsController } from './mfs-commissions.controller.js';
 import { MfsCommissionsService } from './mfs-commissions.service.js';
+import { MfsTransactionChatGateway } from './mfs-transaction-chat.gateway.js';
 
 @Module({
   imports: [
+    AuthModule,
     TypeOrmModule.forFeature([
       PaymentChannel,
       MfsCommissionSetting,
@@ -45,7 +48,7 @@ import { MfsCommissionsService } from './mfs-commissions.service.js';
     AuditLogsModule,
   ],
   controllers: [MfsCommissionsController],
-  providers: [MfsCommissionsService],
+  providers: [MfsCommissionsService, MfsTransactionChatGateway],
   exports: [MfsCommissionsService],
 })
 export class MfsCommissionsModule {}

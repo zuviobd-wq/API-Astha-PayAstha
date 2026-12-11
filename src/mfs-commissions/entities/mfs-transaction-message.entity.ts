@@ -11,7 +11,10 @@ import { MfsTransaction } from './mfs-transaction.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 
 @Entity('mfs_transaction_messages')
-@Index('IDX_MFS_TX_MESSAGES_TRANSACTION_CREATED', ['transactionId', 'createdAt'])
+@Index('IDX_MFS_TX_MESSAGES_TRANSACTION_CREATED', [
+  'transactionId',
+  'createdAt',
+])
 export class MfsTransactionMessage {
   @PrimaryGeneratedColumn('increment')
   id: number;
@@ -39,13 +42,28 @@ export class MfsTransactionMessage {
   @Column({ type: 'text', nullable: true })
   content: string | null;
 
-  @Column({ name: 'attachment_data', type: 'bytea', nullable: true, select: false })
+  @Column({
+    name: 'attachment_data',
+    type: 'bytea',
+    nullable: true,
+    select: false,
+  })
   attachmentData: Buffer | null;
 
-  @Column({ name: 'attachment_mime_type', type: 'varchar', length: 50, nullable: true })
+  @Column({
+    name: 'attachment_mime_type',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
   attachmentMimeType: string | null;
 
-  @Column({ name: 'attachment_file_name', type: 'varchar', length: 255, nullable: true })
+  @Column({
+    name: 'attachment_file_name',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
   attachmentFileName: string | null;
 
   @Column({ name: 'read_at', type: 'timestamptz', nullable: true })
