@@ -1114,7 +1114,7 @@ export class MfsCommissionsService {
     if (
       !user ||
       user.status !== UserStatus.ACTIVE ||
-      ![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName)
+      ![RoleName.AGENT, RoleName.STAR].includes(user.role?.name as RoleName)
     ) {
       throw new NotFoundException('Active agent not found');
     }

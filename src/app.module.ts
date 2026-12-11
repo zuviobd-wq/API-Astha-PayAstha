@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
@@ -52,7 +53,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
           config.get<string>('DATABASE_SSL') === 'true'
             ? { rejectUnauthorized: false }
             : false,
-        migrations: ['dist/database/migrations/*.js'],
+        migrations: [path.join(import.meta.dirname, 'database/migrations/*.js')],
         migrationsRun:
           config.get<string>('DATABASE_MIGRATIONS_RUN') === 'true' ||
           (config.get<string>('NODE_ENV') === 'production' &&
