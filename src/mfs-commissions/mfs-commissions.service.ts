@@ -688,7 +688,7 @@ export class MfsCommissionsService {
 
   async getAdminAgentBalanceSummary(agentId: number) {
     const agent = await this.dataSource.getRepository(User).findOne({ where: { id: agentId }, relations: ['role'] });
-    if (!agent || ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName)) throw new NotFoundException('Agent not found');
+    if (!agent || ![RoleName.AGENT, RoleName.STAR].includes(agent.role?.name as RoleName)) throw new NotFoundException('Agent not found');
     const [balance, cashflow, commissions, dailyCommissions, transactionCount] = await Promise.all([
       this.dataSource.getRepository(AgentBalance).findOne({ where: { agentId } }),
       this.txRepo.createQueryBuilder('tx')

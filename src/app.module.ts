@@ -52,8 +52,11 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
           config.get<string>('DATABASE_SSL') === 'true'
             ? { rejectUnauthorized: false }
             : false,
-        migrations: ['dist/src/database/migrations/*.js'],
-        migrationsRun: config.get<string>('DATABASE_MIGRATIONS_RUN') === 'true',
+        migrations: ['dist/database/migrations/*.js'],
+        migrationsRun:
+          config.get<string>('DATABASE_MIGRATIONS_RUN') === 'true' ||
+          (config.get<string>('NODE_ENV') === 'production' &&
+            config.get<string>('DATABASE_MIGRATIONS_RUN') !== 'false'),
       }),
     }),
     RedisCacheModule,
