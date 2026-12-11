@@ -1181,6 +1181,13 @@ export class MfsCommissionsService {
     meta: RequestMeta,
     now = new Date(),
   ) {
+    const manualMethodName = dto.paymentMethodName?.trim() || null;
+    const manualAccountHolder = dto.destinationAccountHolder?.trim() || null;
+    const manualInstructions = dto.paymentInstructions?.trim() || null;
+    if (!dto.paymentMethodId && !manualMethodName) {
+      throw new BadRequestException('Enter a payment method name.');
+    }
+
     const idempotencyKey = dto.idempotencyKey.trim();
     const existing = await this.txRepo.findOne({ where: { idempotencyKey } });
     if (existing) {
@@ -1190,7 +1197,7 @@ export class MfsCommissionsService {
         existing.isAdminCashOperationRequest &&
         existing.transactionType === dto.transactionType &&
         existing.categoryId === dto.categoryId &&
-        existing.paymentMethodId === dto.paymentMethodId &&
+        (dto.paymentMethodId ? existing.paymentMethodId === dto.paymentMethodId : existing.destinationPaymentMethodName === manualMethodName) &&
         existing.amount === formatMoney(dto.amount)
       ) return existing;
       throw new ConflictException('Idempotency key has already been used for another operation');
@@ -1213,10 +1220,18 @@ export class MfsCommissionsService {
         });
         if (!category) throw new BadRequestException('Selected category is not published');
         this.assertAgentCategory(agent, category);
-        const paymentMethod = await manager.getRepository(PaymentMethod).findOne({
-          where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
-        });
-        if (!paymentMethod) throw new BadRequestException('Selected payment method is not active');
+        const paymentMethod = dto.paymentMethodId
+          ? await manager.getRepository(PaymentMethod).findOne({
+              where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+            })
+          : null;
+        if (dto.paymentMethodId && !paymentMethod) {
+          throw new BadRequestException('Selected payment method is not active');
+        }
+        const resolvedMethodName = manualMethodName ?? paymentMethod?.methodName ?? '';
+        if (!resolvedMethodName) {
+          throw new BadRequestException('Enter a payment method name.');
+        }
 
         const amount = toDecimal(dto.amount);
         if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
@@ -1258,8 +1273,8 @@ export class MfsCommissionsService {
           categoryId: category.id,
           categoryTierSnapshot: category.categoryTier,
           paymentChannelId: null,
-          paymentMethodId: paymentMethod.id,
-          channelCode: String(paymentMethod.methodName).toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 30),
+          paymentMethodId: paymentMethod?.id ?? null,
+          channelCode: String(resolvedMethodName).toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 30) || 'CUSTOM',
           transactionType: dto.transactionType,
           amount: formatMoney(amount),
           externalReferenceId: transactionCode,
@@ -1268,6 +1283,9 @@ export class MfsCommissionsService {
           paymentScreenshotUrl: null,
           isAdminCashOperationRequest: true,
           destinationPaymentNumber: dto.destinationPaymentNumber.trim(),
+          destinationPaymentMethodName: resolvedMethodName,
+          destinationAccountHolder: manualAccountHolder,
+          paymentInstructions: manualInstructions,
           commissionNote: dto.commissionNote?.trim() || null,
           deadlineAt: new Date(now.getTime() + dto.deadlineMinutes * 60_000),
           proofSubmittedAt: null,
@@ -1292,6 +1310,27 @@ export class MfsCommissionsService {
         const title = dto.transactionType === MfsTransactionType.CASH_IN
           ? 'New cash-in request'
           : 'New cash-out request';
+        const chatSummaryLines = [
+          `${dto.transactionType === MfsTransactionType.CASH_IN ? 'Cash-In' : 'Cash-Out'} Request (${tx.transactionCode})`,
+          `Amount: ৳${tx.amount}`,
+          `Payment Method: ${resolvedMethodName}`,
+          `Payment Number: ${tx.destinationPaymentNumber}`,
+          manualAccountHolder ? `Account Holder: ${manualAccountHolder}` : null,
+          manualInstructions ? `Instructions: ${manualInstructions}` : null,
+          tx.notes ? `Note: ${tx.notes}` : null,
+        ].filter(Boolean).join('\n');
+        const messageRepo = manager.getRepository(MfsTransactionMessage);
+        await messageRepo.save(messageRepo.create({
+          transactionId: tx.id,
+          senderId: actor.id,
+          senderName: actor.fullName,
+          senderRole: actor.roleName,
+          content: chatSummaryLines,
+          attachmentData: null,
+          attachmentMimeType: null,
+          attachmentFileName: null,
+          readAt: null,
+        }));
         await this.createAgentNotification(
           manager,
           tx,

@@ -180,11 +180,30 @@ export class CreateAdminCashOperationRequestDto {
   @Min(1)
   categoryId: number;
 
-  @ApiProperty({ example: 1 })
+  @ApiPropertyOptional({ example: 1 })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  paymentMethodId: number;
+  paymentMethodId?: number;
+
+  @ApiPropertyOptional({ example: 'bKash Personal' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  paymentMethodName?: string;
+
+  @ApiPropertyOptional({ example: 'Sky Payment Admin' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  destinationAccountHolder?: string;
+
+  @ApiPropertyOptional({ example: 'Send money using Send Money option and upload screenshot.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  paymentInstructions?: string;
 
   @ApiProperty({ example: 10000 })
   @Type(() => Number)

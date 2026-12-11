@@ -79,6 +79,15 @@ export class MfsTransaction {
   @Column({ name: 'destination_payment_number', type: 'varchar', length: 80, nullable: true })
   destinationPaymentNumber: string | null;
 
+  @Column({ name: 'destination_payment_method_name', type: 'varchar', length: 120, nullable: true })
+  destinationPaymentMethodName: string | null;
+
+  @Column({ name: 'destination_account_holder', type: 'varchar', length: 150, nullable: true })
+  destinationAccountHolder: string | null;
+
+  @Column({ name: 'payment_instructions', type: 'text', nullable: true })
+  paymentInstructions: string | null;
+
   @Column({ name: 'commission_note', type: 'text', nullable: true })
   commissionNote: string | null;
 
