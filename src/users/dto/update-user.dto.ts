@@ -84,6 +84,49 @@ export class UpdateUserDto {
   role?: RoleName;
 }
 
+export class UpdateMyProfileDto {
+  @ApiPropertyOptional({ example: 'Rahim Uddin' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  fullName?: string;
+
+  @ApiPropertyOptional({ example: '01700000001', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  phone?: string | null;
+
+  @ApiPropertyOptional({ example: 'https://cdn.example.com/avatar.png', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  profileImage?: string | null;
+
+  @ApiPropertyOptional({ example: '19951234567890', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  nidNumber?: string | null;
+
+  @ApiPropertyOptional({ example: 'Sky Agent Enterprise', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  businessName?: string | null;
+
+  @ApiPropertyOptional({ example: 'Dhaka, Bangladesh', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string | null;
+}
+
 export class UpdateUserStatusDto {
   @ApiProperty({ enum: UserStatus, example: UserStatus.ACTIVE })
   @IsEnum(UserStatus)

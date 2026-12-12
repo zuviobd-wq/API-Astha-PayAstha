@@ -46,7 +46,11 @@ import {
 } from '../common/utils/request-metadata.util.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
-import { UpdateUserDto, UpdateUserStatusDto } from './dto/update-user.dto.js';
+import {
+  UpdateMyProfileDto,
+  UpdateUserDto,
+  UpdateUserStatusDto,
+} from './dto/update-user.dto.js';
 import { UsersService } from './users.service.js';
 
 @ApiTags('Users & Profile')
@@ -67,6 +71,25 @@ export class UsersController {
     return {
       success: true,
       message: 'Profile retrieved successfully',
+      data,
+    };
+  }
+
+  @Patch('me')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Update authenticated user own profile (all fields except email)' })
+  async updateMyProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateMyProfileDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.usersService.updateMyProfile(user, dto, {
+      ipAddress: extractClientIp(req),
+      userAgent: extractUserAgent(req),
+    });
+    return {
+      success: true,
+      message: 'Profile updated successfully',
       data,
     };
   }

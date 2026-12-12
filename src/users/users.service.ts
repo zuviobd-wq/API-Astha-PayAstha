@@ -27,7 +27,10 @@ import {
 import { Role } from '../roles/entities/role.entity.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import type { CreateUserDto } from './dto/create-user.dto.js';
-import type { UpdateUserDto } from './dto/update-user.dto.js';
+import type {
+  UpdateMyProfileDto,
+  UpdateUserDto,
+} from './dto/update-user.dto.js';
 import { User } from './entities/user.entity.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
@@ -119,6 +122,104 @@ export class UsersService {
     );
 
     return this.formatPublicUser(user, permissions);
+  }
+
+  async updateMyProfile(
+    actor: AuthenticatedUser,
+    dto: UpdateMyProfileDto,
+    meta: RequestMeta,
+  ) {
+    const user = await this.userRepo.findOne({
+      where: { id: actor.id },
+      relations: ['role'],
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const oldValues: Record<string, unknown> = {
+      fullName: user.fullName,
+      phone: user.phone,
+      profileImage: user.profileImage,
+      nidNumber: user.nidNumber,
+      businessName: user.businessName,
+      address: user.address,
+    };
+
+    if (dto.fullName !== undefined) {
+      const trimmed = dto.fullName.trim();
+      if (!trimmed) {
+        throw new BadRequestException('Full name cannot be empty');
+      }
+      user.fullName = trimmed;
+    }
+
+    if (dto.phone !== undefined && dto.phone !== user.phone) {
+      const normalizedPhone = dto.phone ? dto.phone.trim() : null;
+      if (normalizedPhone !== null) {
+        const existingPhone = await this.userRepo.findOne({
+          where: { phone: normalizedPhone },
+          withDeleted: true,
+        });
+        if (existingPhone && existingPhone.id !== user.id) {
+          throw new ConflictException('Phone number is already in use');
+        }
+      }
+      user.phone = normalizedPhone;
+    }
+
+    if (dto.profileImage !== undefined) {
+      user.profileImage = dto.profileImage ? dto.profileImage.trim() : null;
+    }
+
+    if (dto.nidNumber !== undefined) {
+      const normalizedNid = dto.nidNumber ? dto.nidNumber.trim() : null;
+      if (normalizedNid && normalizedNid !== user.nidNumber) {
+        const existingNid = await this.userRepo.findOne({
+          where: { nidNumber: normalizedNid },
+          withDeleted: true,
+        });
+        if (existingNid && existingNid.id !== user.id) {
+          throw new ConflictException('NID number is already in use');
+        }
+      }
+      user.nidNumber = normalizedNid;
+    }
+
+    if (dto.businessName !== undefined) {
+      user.businessName = dto.businessName ? dto.businessName.trim() : null;
+    }
+
+    if (dto.address !== undefined) {
+      user.address = dto.address ? dto.address.trim() : null;
+    }
+
+    user.updatedById = actor.id;
+    user.updatedIp = meta.ipAddress;
+    user.updatedUserAgent = meta.userAgent;
+
+    await this.userRepo.save(user);
+
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      targetUserId: user.id,
+      action: 'PROFILE_UPDATED',
+      module: 'users',
+      description: `User ${user.email} updated own profile`,
+      oldValues,
+      newValues: {
+        fullName: user.fullName,
+        phone: user.phone,
+        profileImage: user.profileImage,
+        nidNumber: user.nidNumber,
+        businessName: user.businessName,
+        address: user.address,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return this.getMe(user.id);
   }
 
   async createUser(
