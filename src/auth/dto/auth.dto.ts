@@ -53,6 +53,8 @@ export class RegisterDto {
     format: 'binary',
     description: 'Optional NID front image, stored privately',
   })
+  @IsOptional()
+  @IsString()
   nidFrontImage?: string;
 
   @ApiPropertyOptional({
@@ -60,6 +62,8 @@ export class RegisterDto {
     format: 'binary',
     description: 'Optional NID back image, stored privately',
   })
+  @IsOptional()
+  @IsString()
   nidBackImage?: string;
 
   @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
