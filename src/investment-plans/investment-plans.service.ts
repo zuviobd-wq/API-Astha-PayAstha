@@ -179,6 +179,9 @@ export class InvestmentPlansService {
   }
 
   async create(actor: AuthenticatedUser, dto: CreateInvestmentPlanDto, meta: RequestMeta) {
+    if (![CategoryTier.A, CategoryTier.B].includes(dto.categoryTier)) {
+      throw new BadRequestException('Only Category A and Category B are supported');
+    }
     this.validateAmountBounds(dto.minAmount, dto.maxAmount);
     this.validateSecurityDepositAmount(dto.securityDepositAmount);
     const slug = this.slugify(dto.slug || dto.name);

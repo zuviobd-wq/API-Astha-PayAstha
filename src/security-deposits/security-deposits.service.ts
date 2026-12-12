@@ -192,6 +192,18 @@ export class SecurityDepositsService {
     return { items: items.map(p => ({ ...p, agent: agentMap.get(p.agentId) ?? null })), total, totals, categoryTotals };
   }
 
+  async getAdminPayment(id: number) {
+    const payment = await this.payments.findOne({ where: { id } });
+    if (!payment) throw new NotFoundException('Security deposit payment not found');
+    const agent = await this.users.findOne({ where: { id: payment.agentId }, withDeleted: true });
+    return {
+      ...payment,
+      agent: agent
+        ? { id: agent.id, fullName: agent.fullName, email: agent.email, phone: agent.phone }
+        : null,
+    };
+  }
+
   async agentReturnContext(agentId: number) {
     const agent = await this.users.findOne({ where: { id: agentId, deletedAt: IsNull() } });
     if (!agent) throw new NotFoundException('Agent not found');

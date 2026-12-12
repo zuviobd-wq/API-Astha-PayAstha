@@ -7,6 +7,7 @@ import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsIn,
   IsString,
   Max,
   MaxLength,
@@ -28,8 +29,9 @@ export class CreateInvestmentPlanDto {
   @MaxLength(180)
   slug?: string;
 
-  @ApiProperty({ enum: CategoryTier, example: CategoryTier.A })
+  @ApiProperty({ enum: [CategoryTier.A, CategoryTier.B], example: CategoryTier.A })
   @IsEnum(CategoryTier)
+  @IsIn([CategoryTier.A, CategoryTier.B])
   categoryTier: CategoryTier;
 
   @ApiProperty({ example: 'Fast, reliable agent cash services.' })

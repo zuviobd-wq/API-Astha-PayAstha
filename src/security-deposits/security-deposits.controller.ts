@@ -93,6 +93,13 @@ export class SecurityDepositsController {
     return { success: true, data };
   }
 
+  @Get('admin/security-deposit/payments/:id')
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @RequirePermissions('users.view')
+  async getAdminPayment(@Param('id', ParseIntPipe) id: number) {
+    return { success: true, data: await this.service.getAdminPayment(id) };
+  }
+
   @Post('admin/security-deposit/payments/:id/approve')
   @ApiSecurity('csrf')
   @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
