@@ -246,13 +246,15 @@ export class MfsCommissionsController {
   async getAgentCashOperationProof(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,
+    @Query('download') download: string | undefined,
     @Res() response: Response,
   ) {
     const file = await this.mfsService.getAdminCashOperationProof(actor, id);
+    const disposition = download === '1' || download === 'true' ? 'attachment' : 'inline';
     response.set({
       'Content-Type': file.mimeType,
       'Content-Length': file.buffer.length.toString(),
-      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Content-Disposition': `${disposition}; filename="${file.fileName}"`,
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
@@ -517,13 +519,15 @@ export class MfsCommissionsController {
   async getAdminCashOperationProof(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,
+    @Query('download') download: string | undefined,
     @Res() response: Response,
   ) {
     const file = await this.mfsService.getAdminCashOperationProof(actor, id);
+    const disposition = download === '1' || download === 'true' ? 'attachment' : 'inline';
     response.set({
       'Content-Type': file.mimeType,
       'Content-Length': file.buffer.length.toString(),
-      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Content-Disposition': `${disposition}; filename="${file.fileName}"`,
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
@@ -635,13 +639,15 @@ export class MfsCommissionsController {
     @CurrentUser() actor: AuthenticatedUser,
     @Param('transactionId', ParseIntPipe) transactionId: number,
     @Param('messageId', ParseIntPipe) messageId: number,
+    @Query('download') download: string | undefined,
     @Res() response: Response,
   ) {
     const file = await this.mfsService.getTransactionMessageAttachment(actor, transactionId, messageId);
+    const disposition = download === '1' || download === 'true' ? 'attachment' : 'inline';
     response.set({
       'Content-Type': file.mimeType,
       'Content-Length': file.buffer.length.toString(),
-      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Content-Disposition': `${disposition}; filename="${file.fileName}"`,
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
@@ -692,13 +698,15 @@ export class MfsCommissionsController {
     @CurrentUser() actor: AuthenticatedUser,
     @Param('transactionId', ParseIntPipe) transactionId: number,
     @Param('messageId', ParseIntPipe) messageId: number,
+    @Query('download') download: string | undefined,
     @Res() response: Response,
   ) {
     const file = await this.mfsService.getTransactionMessageAttachment(actor, transactionId, messageId);
+    const disposition = download === '1' || download === 'true' ? 'attachment' : 'inline';
     response.set({
       'Content-Type': file.mimeType,
       'Content-Length': file.buffer.length.toString(),
-      'Content-Disposition': `inline; filename="${file.fileName}"`,
+      'Content-Disposition': `${disposition}; filename="${file.fileName}"`,
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
