@@ -52,6 +52,55 @@ export class CommissionsService {
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
+  async getPublicCommissionHighlights() {
+    const rows = await this.dataSource.query(`
+      WITH eligible_commissions AS (
+        SELECT c.agent_id, c.commission_amount AS amount
+        FROM commissions c
+        JOIN users u ON u.id = c.agent_id AND u.deleted_at IS NULL
+        JOIN roles r ON r.id = u.role_id AND r.name IN ('AGENT', 'STAR')
+        WHERE c.status IN ('AVAILABLE', 'WITHDRAWN')
+        UNION ALL
+        SELECT c.agent_id, c.commission_amount AS amount
+        FROM transaction_commissions c
+        JOIN users u ON u.id = c.agent_id AND u.deleted_at IS NULL
+        JOIN roles r ON r.id = u.role_id AND r.name IN ('AGENT', 'STAR')
+        WHERE c.status IN ('AVAILABLE', 'WITHDRAWN')
+      ), agent_totals AS (
+        SELECT agent_id, SUM(amount) AS total_amount, COUNT(*)::int AS commission_count
+        FROM eligible_commissions
+        GROUP BY agent_id
+      )
+      SELECT jsonb_build_object(
+        'totalCommissionAmount', COALESCE((SELECT SUM(amount) FROM eligible_commissions), 0)::text,
+        'commissionCount', COALESCE((SELECT COUNT(*) FROM eligible_commissions), 0)::int,
+        'recipientCount', COALESCE((
+          SELECT COUNT(*) FROM agent_totals totals
+          JOIN users u ON u.id = totals.agent_id AND u.deleted_at IS NULL
+          JOIN roles r ON r.id = u.role_id AND r.name IN ('AGENT', 'STAR')
+        ), 0)::int,
+        'agents', COALESCE((
+          SELECT jsonb_agg(jsonb_build_object(
+            'agentName', u.full_name,
+            'commissionAmount', totals.total_amount::text,
+            'commissionCount', totals.commission_count
+          ) ORDER BY totals.total_amount DESC, u.full_name ASC)
+          FROM agent_totals totals
+          JOIN users u ON u.id = totals.agent_id AND u.deleted_at IS NULL
+          JOIN roles r ON r.id = u.role_id AND r.name IN ('AGENT', 'STAR')
+        ), '[]'::jsonb)
+      ) AS highlights
+      FROM (SELECT 1) AS seed
+    `) as Array<{ highlights: Record<string, unknown> }>;
+
+    return rows[0]?.highlights ?? {
+      totalCommissionAmount: '0',
+      commissionCount: 0,
+      recipientCount: 0,
+      agents: [],
+    };
+  }
+
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async handleDailyCommissionCron() {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());

@@ -427,19 +427,41 @@ export class MfsCommissionsController {
   @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiSecurity('csrf')
-  @ApiOperation({ summary: 'Admin: create an agent cash-in or cash-out request' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('attachment', {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+        callback(new BadRequestException('Payment screenshot must be PNG, JPG, or WEBP.'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  @ApiOperation({ summary: 'Admin: create an agent cash-in (with screenshot, immediate credit) or cash-out request' })
   async createAdminCashOperationRequest(
     @CurrentUser() user: AuthenticatedUser,
     @Param('agentId', ParseIntPipe) agentId: number,
     @Body() dto: CreateAdminCashOperationRequestDto,
+    @UploadedFile() file: UploadedMfsImage | undefined,
     @Req() req: Request,
   ) {
     const data = await this.mfsService.createAdminCashOperationRequest(user, agentId, dto, {
       ipAddress: extractClientIp(req),
       userAgent: extractUserAgent(req),
-    });
-    this.transactionChatGateway.publishCashOperationRequest(data);
-    return { success: true, message: 'Cash operation request sent to the agent', data };
+    }, file);
+    if (data.status === MfsTransactionStatus.COMPLETED) {
+      this.transactionChatGateway.publishCashOperationDecision(data);
+    } else {
+      this.transactionChatGateway.publishCashOperationRequest(data);
+    }
+    return {
+      success: true,
+      message: data.status === MfsTransactionStatus.COMPLETED
+        ? 'Cash-in completed and credited to the agent balance'
+        : 'Cash operation request sent to the agent',
+      data,
+    };
   }
 
   @Get('admin/agents/:agentId/cash-operation-limits')

@@ -7,6 +7,7 @@ import { InvestmentPlan } from '../investment-plans/entities/investment-plan.ent
 import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
 import { Withdrawal } from '../withdrawals/entities/withdrawal.entity.js';
 import { CommissionsController } from './commissions.controller.js';
+import { PublicCommissionsController } from './public-commissions.controller.js';
 import { CommissionsService } from './commissions.service.js';
 import { CommissionLedger } from './entities/commission-ledger.entity.js';
 import { CommissionSetting } from './entities/commission-setting.entity.js';
@@ -26,7 +27,7 @@ import { Commission } from './entities/commission.entity.js';
     ]),
     AuditLogsModule,
   ],
-  controllers: [CommissionsController],
+  controllers: [CommissionsController, PublicCommissionsController],
   providers: [CommissionsService],
   exports: [CommissionsService],
 })

@@ -991,49 +991,30 @@ describe('MfsCommissionsService (Model B)', () => {
         status: 'ACTIVE',
         agentCategory: 'A',
         agentCategoryId: 5,
-        securityDepositAmount: '20000.00',
-        securityDepositApprovedAt: new Date('2026-12-01T00:00:00Z'),
+        securityDepositAmount: null,
+        securityDepositApprovedAt: null,
         profileImage: null,
       },
     ];
-
-    const settingRepo = {
-      find: vi.fn().mockResolvedValue([
-        {
-          agentId: null,
-          dailyCombinedLimit: '100000.00',
-          dailyCashInLimit: '150000.00',
-          dailyCashOutLimit: '80000.00',
-          limitMode: MfsLimitMode.COMBINED,
-          resetPolicy: MfsLimitResetPolicy.CALENDAR_DAY,
-        },
-        {
-          agentId: 10,
-          dailyCombinedLimit: '200000.00',
-          dailyCashInLimit: '250000.00',
-          dailyCashOutLimit: '120000.00',
-          limitMode: MfsLimitMode.SEPARATE,
-          resetPolicy: MfsLimitResetPolicy.CALENDAR_DAY,
-        },
-      ]),
-    };
 
     let txQueryCall = 0;
     const txRepo = {
       createQueryBuilder: () => {
         txQueryCall += 1;
         if (txQueryCall === 1) {
+          // Completed admin cash-in / cash-out totals
           return {
             select: () => ({
               addSelect: () => ({
-                where: () => ({
-                  andWhere: () => ({
+                addSelect: () => ({
+                  where: () => ({
                     andWhere: () => ({
                       andWhere: () => ({
-                        andWhere: () => ({
-                          groupBy: () => ({
+                        groupBy: () => ({
+                          addGroupBy: () => ({
                             getRawMany: vi.fn().mockResolvedValue([
-                              { agentId: '10', total: '5000.00' },
+                              { agentId: '10', transactionType: MfsTransactionType.CASH_IN, total: '30000.00' },
+                              { agentId: '10', transactionType: MfsTransactionType.CASH_OUT, total: '10000.00' },
                             ]),
                           }),
                         }),
@@ -1045,26 +1026,24 @@ describe('MfsCommissionsService (Model B)', () => {
             }),
           };
         }
+        // Pending admin cash-in / cash-out totals
         return {
           select: () => ({
-            where: () => ({
-              andWhere: () => ({
-                andWhere: () => ({
+            addSelect: () => ({
+              addSelect: () => ({
+                where: () => ({
                   andWhere: () => ({
-                    getMany: vi.fn().mockResolvedValue([
-                      {
-                        agentId: 10,
-                        transactionType: MfsTransactionType.CASH_IN,
-                        amount: '20000.00',
-                        transactionDate: new Date('2026-12-13T08:00:00Z'),
-                      },
-                      {
-                        agentId: 20,
-                        transactionType: MfsTransactionType.CASH_OUT,
-                        amount: '15000.00',
-                        transactionDate: new Date('2026-12-13T09:00:00Z'),
-                      },
-                    ]),
+                    andWhere: () => ({
+                      andWhere: () => ({
+                        groupBy: () => ({
+                          addGroupBy: () => ({
+                            getRawMany: vi.fn().mockResolvedValue([
+                              { agentId: '10', transactionType: MfsTransactionType.CASH_OUT, total: '5000.00' },
+                            ]),
+                          }),
+                        }),
+                      }),
+                    }),
                   }),
                 }),
               }),
@@ -1098,16 +1077,8 @@ describe('MfsCommissionsService (Model B)', () => {
         if (entity.name === 'AgentBalance') {
           return {
             find: vi.fn().mockResolvedValue([
-              { agentId: 10, balance: '55000.00' },
-              { agentId: 20, balance: '12000.00' },
-            ]),
-          };
-        }
-        if (entity.name === 'InvestmentPlan') {
-          return {
-            find: vi.fn().mockResolvedValue([
-              { id: 4, maxAmount: '50000.00' },
-              { id: 5, maxAmount: '30000.00' },
+              { agentId: 10, balance: '70000.00' },
+              { agentId: 20, balance: '0.00' },
             ]),
           };
         }
@@ -1143,7 +1114,7 @@ describe('MfsCommissionsService (Model B)', () => {
 
     const service = new MfsCommissionsService(
       {} as never,
-      settingRepo as never,
+      {} as never,
       txRepo as never,
       {} as never,
       {} as never,
@@ -1158,25 +1129,252 @@ describe('MfsCommissionsService (Model B)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       id: 10,
-      availableBalance: '55000.00',
-      // SEPARATE mode: 250000 - 20000 cash-in used = 230000.00
-      cashInLimit: '230000.00',
-      // Available balance 55000 - 5000 pending cash-out = 50000.00
-      cashOutLimit: '50000.00',
+      availableBalance: '70000.00',
+      // Security deposit 50000 - held admin cash-in (30000 - 10000 = 20000) = 30000.00
+      cashInLimit: '30000.00',
+      // min(available 70000, held 20000) - pending cash-out 5000 = 15000.00
+      cashOutLimit: '15000.00',
       paymentMethods: [
         expect.objectContaining({ name: 'bKash', accountNumber: '01711111111' }),
       ],
     });
     expect(rows[1]).toMatchObject({
       id: 20,
-      availableBalance: '12000.00',
-      // COMBINED mode: 100000 - 15000 total used = 85000.00
-      cashInLimit: '85000.00',
-      // Available balance 12000 - 0 pending cash-out = 12000.00
-      cashOutLimit: '12000.00',
+      availableBalance: '0.00',
+      // No approved security deposit -> cannot Cash-in or Cash-out
+      cashInLimit: '0.00',
+      cashOutLimit: '0.00',
       paymentMethods: [
         expect.objectContaining({ name: 'City Bank', accountNumber: '12345678' }),
       ],
     });
+  });
+
+  it('requires screenshot & approved security deposit on Admin Cash-in, completes immediately, and applies Category B commission', async () => {
+    const validPng = {
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+      mimetype: 'image/png',
+      originalname: 'proof.png',
+      size: 9,
+    };
+    const txRepo = {
+      findOne: vi.fn().mockResolvedValue(null),
+    };
+    const savedTx = vi.fn(async (value: Record<string, unknown>) => ({ id: 99, ...value }));
+    const savedMessage = vi.fn(async (value: Record<string, unknown>) => ({ id: 501, ...value }));
+    const savedComm = vi.fn(async (value: Record<string, unknown>) => ({ id: 701, ...value }));
+    const savedLedger = vi.fn(async (value: Record<string, unknown>) => ({ id: 801, ...value }));
+    const balanceObj = { agentId: 10, balance: '50000.00', reservedBalance: '0.00' };
+
+    const makeManager = (agentOverrides: Record<string, unknown> = {}) => ({
+      getRepository: (entity: { name: string }) => {
+        if (entity.name === 'User') {
+          const mockAgent = {
+            id: 10,
+            status: 'ACTIVE',
+            agentCategory: AgentCategory.B,
+            agentCategoryId: 4,
+            securityDepositAmount: '50000.00',
+            securityDepositApprovedAt: new Date('2026-12-01T00:00:00Z'),
+            role: { name: 'AGENT' },
+            ...agentOverrides,
+          };
+          return {
+            createQueryBuilder: () => ({
+              setLock: () => ({
+                where: () => ({
+                  getOne: vi.fn().mockResolvedValue(mockAgent),
+                }),
+              }),
+              innerJoinAndSelect: () => ({
+                where: () => ({
+                  andWhere: () => ({
+                    setLock: () => ({
+                      getOne: vi.fn().mockResolvedValue(mockAgent),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (entity.name === 'InvestmentPlan') {
+          return {
+            findOne: vi.fn().mockResolvedValue({
+              id: 4,
+              name: 'Category B',
+              categoryTier: CategoryTier.B,
+              cashInRate: '1.00',
+              cashOutRate: '0.50',
+            }),
+          };
+        }
+        if (entity.name === 'AgentBalance') {
+          return {
+            createQueryBuilder: () => ({
+              insert: () => ({ into: () => ({ values: () => ({ orIgnore: () => ({ execute: vi.fn() }) }) }) }),
+              setLock: () => ({ where: () => ({ getOne: vi.fn().mockResolvedValue(balanceObj) }) }),
+            }),
+            save: vi.fn(async (value: Record<string, unknown>) => value),
+          };
+        }
+        if (entity.name === 'MfsTransaction') {
+          return {
+            createQueryBuilder: () => ({
+              select: () => ({
+                addSelect: () => ({
+                  where: () => ({
+                    andWhere: () => ({
+                      andWhere: () => ({
+                        setParameters: () => ({
+                          getRawOne: vi.fn().mockResolvedValue({ cashInTotal: '0.00', cashOutTotal: '0.00' }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+                where: () => ({
+                  andWhere: () => ({
+                    andWhere: () => ({
+                      andWhere: () => ({
+                        andWhere: () => ({
+                          getRawOne: vi.fn().mockResolvedValue({ total: '0.00' }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+              where: () => ({
+                andWhere: () => ({
+                  andWhere: () => ({
+                    getCount: vi.fn().mockResolvedValue(0),
+                    andWhere: () => ({
+                      andWhere: () => ({
+                        select: () => ({
+                          getRawOne: vi.fn().mockResolvedValue({ total: '0.00' }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+            findOne: vi.fn().mockResolvedValue(null),
+            create: (value: Record<string, unknown>) => value,
+            save: savedTx,
+          };
+        }
+        if (entity.name === 'MfsTransactionMessage') {
+          return { create: (value: Record<string, unknown>) => value, save: savedMessage };
+        }
+        if (entity.name === 'AgentBalanceLedger') {
+          return { create: (value: Record<string, unknown>) => value, save: vi.fn(async (value: Record<string, unknown>) => value) };
+        }
+        if (entity.name === 'TransactionCommission') {
+          return {
+            findOne: vi.fn().mockResolvedValue(null),
+            create: (value: Record<string, unknown>) => value,
+            save: savedComm,
+          };
+        }
+        if (entity.name === 'CommissionLedger') {
+          return {
+            createQueryBuilder: () => ({
+              setLock: () => ({
+                where: () => ({
+                  andWhere: () => ({
+                    orderBy: () => ({
+                      getOne: vi.fn().mockResolvedValue(null),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+            create: (value: Record<string, unknown>) => value,
+            save: savedLedger,
+          };
+        }
+        if (entity.name === 'AgentNotification') {
+          return { findOne: vi.fn().mockResolvedValue(null), create: (value: Record<string, unknown>) => value, save: vi.fn(async (value: Record<string, unknown>) => value) };
+        }
+        if (entity.name === 'AuditLog') {
+          return { create: (value: Record<string, unknown>) => value, save: vi.fn(async (value: Record<string, unknown>) => value) };
+        }
+        return {};
+      },
+    });
+
+    const dataSource = {
+      transaction: vi.fn(async (cb) => cb(makeManager())),
+    };
+    const service = new MfsCommissionsService(
+      {} as never, {} as never, txRepo as never, {} as never, {} as never,
+      {} as never, {} as never, dataSource as never, { record: vi.fn() } as never,
+    );
+
+    // 1. Missing screenshot -> rejected
+    await expect(
+      service.createAdminCashOperationRequest(
+        adminActor,
+        10,
+        {
+          transactionType: MfsTransactionType.CASH_IN,
+          categoryId: 4,
+          paymentMethodName: 'bKash',
+          destinationPaymentNumber: '01711111111',
+          amount: 30000,
+          deadlineMinutes: 20,
+          idempotencyKey: 'cash-in-no-screenshot',
+        },
+        meta,
+      ),
+    ).rejects.toThrow('Upload a payment screenshot before sending Cash-in.');
+
+    // 2. Exceeds security deposit 50000 -> rejected
+    await expect(
+      service.createAdminCashOperationRequest(
+        adminActor,
+        10,
+        {
+          transactionType: MfsTransactionType.CASH_IN,
+          categoryId: 4,
+          paymentMethodName: 'bKash',
+          destinationPaymentNumber: '01711111111',
+          amount: 50001,
+          deadlineMinutes: 20,
+          idempotencyKey: 'cash-in-over-dp',
+        },
+        meta,
+        validPng,
+      ),
+    ).rejects.toThrow("Amount exceeds the agent's remaining security-deposit Cash-in limit of ৳50000.00.");
+
+    // 3. Valid Cash-in 30000 with screenshot -> immediately COMPLETED + Category B 1% commission (300.00)
+    const completed = await service.createAdminCashOperationRequest(
+      adminActor,
+      10,
+      {
+        transactionType: MfsTransactionType.CASH_IN,
+        categoryId: 4,
+        paymentMethodName: 'bKash',
+        destinationPaymentNumber: '01711111111',
+        amount: 30000,
+        deadlineMinutes: 20,
+        idempotencyKey: 'cash-in-valid-30k',
+      },
+      meta,
+      validPng,
+    );
+
+    expect(completed.status).toBe(MfsTransactionStatus.COMPLETED);
+    expect(completed.verificationStatus).toBe(MfsVerificationStatus.VERIFIED);
+    expect(completed.commissionRate).toBe('1.00');
+    expect(completed.commissionAmount).toBe('300.00');
+    expect(completed.proofMessageId).toBe(501);
+    expect(savedComm).toHaveBeenCalledWith(
+      expect.objectContaining({ commissionAmount: '300.00' }),
+    );
+    expect(savedLedger).toHaveBeenCalledOnce();
   });
 });
