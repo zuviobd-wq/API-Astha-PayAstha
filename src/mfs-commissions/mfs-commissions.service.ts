@@ -750,7 +750,7 @@ export class MfsCommissionsService {
     };
   }
 
-  async listAdminCashOperationAgents() {
+  async listAdminCashOperationAgents(now: Date = new Date()) {
     const agents = await this.dataSource
       .getRepository(User)
       .createQueryBuilder('agent')
@@ -769,6 +769,9 @@ export class MfsCommissionsService {
         'agent.nidNumber',
         'agent.status',
         'agent.agentCategory',
+        'agent.agentCategoryId',
+        'agent.securityDepositAmount',
+        'agent.securityDepositApprovedAt',
         'agent.profileImage',
       ])
       .orderBy('agent.fullName', 'ASC')
@@ -777,15 +780,44 @@ export class MfsCommissionsService {
 
     if (agents.length === 0) return [];
 
-    const agentIds = agents.map((agent) => agent.id);
+    const agentIds: number[] = [];
+    const categoryIdSet = new Set<number>();
+    for (const agent of agents) {
+      agentIds.push(agent.id);
+      if (agent.agentCategoryId) {
+        categoryIdSet.add(agent.agentCategoryId);
+      }
+    }
+    const categoryIds = Array.from(categoryIdSet);
 
-    const [balances, settings, paymentAccounts] = await Promise.all([
+    const dhakaDayStart = getDhakaDayStart(now);
+    const rolling24hStart = new Date(now.getTime() - TWENTY_FOUR_HOURS_MS);
+    const earliestWindowStart =
+      dhakaDayStart < rolling24hStart ? dhakaDayStart : rolling24hStart;
+
+    const [
+      balances,
+      settings,
+      categories,
+      paymentAccounts,
+      pendingCashOutRows,
+      recentTransactions,
+    ] = await Promise.all([
       this.dataSource.getRepository(AgentBalance).find({
         where: { agentId: In(agentIds) },
       }),
       this.settingRepo.find({
         where: [{ agentId: IsNull() }, { agentId: In(agentIds) }],
       }),
+      categoryIds.length > 0
+        ? this.dataSource.getRepository(InvestmentPlan).find({
+            where: {
+              id: In(categoryIds),
+              status: PlanStatus.ACTIVE,
+              deletedAt: IsNull(),
+            },
+          })
+        : Promise.resolve([]),
       this.dataSource.getRepository(AgentPaymentAccount).find({
         where: {
           agentId: In(agentIds),
@@ -793,11 +825,55 @@ export class MfsCommissionsService {
         },
         order: { isActive: 'DESC', id: 'ASC' },
       }),
+      this.txRepo
+        .createQueryBuilder('tx')
+        .select('tx.agentId', 'agentId')
+        .addSelect('COALESCE(SUM(tx.amount), 0)', 'total')
+        .where('tx.agentId IN (:...agentIds)', { agentIds })
+        .andWhere('tx.isAdminCashOperationRequest = true')
+        .andWhere('tx.transactionType = :cashOut', {
+          cashOut: MfsTransactionType.CASH_OUT,
+        })
+        .andWhere('tx.status IN (:...pendingStatuses)', {
+          pendingStatuses: [
+            MfsTransactionStatus.PENDING,
+            MfsTransactionStatus.PROCESSING,
+          ],
+        })
+        .andWhere('(tx.deadlineAt > :now OR tx.proofSubmittedAt IS NOT NULL)', {
+          now,
+        })
+        .groupBy('tx.agentId')
+        .getRawMany<{ agentId: string; total: string }>(),
+      this.txRepo
+        .createQueryBuilder('tx')
+        .select([
+          'tx.agentId',
+          'tx.transactionType',
+          'tx.amount',
+          'tx.transactionDate',
+        ])
+        .where('tx.agentId IN (:...agentIds)', { agentIds })
+        .andWhere('tx.status IN (:...activeStatuses)', {
+          activeStatuses: [
+            MfsTransactionStatus.PENDING,
+            MfsTransactionStatus.PROCESSING,
+            MfsTransactionStatus.COMPLETED,
+          ],
+        })
+        .andWhere('tx.transactionDate >= :earliestWindowStart', {
+          earliestWindowStart,
+        })
+        .andWhere(
+          '(tx.isAdminCashOperationRequest = false OR tx.status = :completed OR tx.deadlineAt > :now OR tx.proofSubmittedAt IS NOT NULL)',
+          { completed: MfsTransactionStatus.COMPLETED, now },
+        )
+        .getMany(),
     ]);
 
-    const balanceByAgent = new Map<number, string>();
+    const balanceByAgent = new Map<number, Decimal>();
     for (const balance of balances) {
-      balanceByAgent.set(balance.agentId, balance.balance);
+      balanceByAgent.set(balance.agentId, toDecimal(balance.balance));
     }
 
     let globalSetting: MfsCommissionSetting | null = null;
@@ -807,6 +883,39 @@ export class MfsCommissionsService {
         globalSetting = setting;
       } else {
         settingByAgent.set(setting.agentId, setting);
+      }
+    }
+
+    const categoryById = new Map<number, InvestmentPlan>();
+    for (const category of categories) {
+      categoryById.set(category.id, category);
+    }
+
+    const pendingCashOutByAgent = new Map<number, Decimal>();
+    for (const row of pendingCashOutRows) {
+      pendingCashOutByAgent.set(Number(row.agentId), toDecimal(row.total ?? 0));
+    }
+
+    const usageByAgent = new Map<
+      number,
+      { cashInUsed: Decimal; cashOutUsed: Decimal }
+    >();
+    for (const tx of recentTransactions) {
+      const effectiveSetting = settingByAgent.get(tx.agentId) ?? globalSetting;
+      if (!effectiveSetting) continue;
+      const windowStart = getWindowStart(effectiveSetting.resetPolicy, now);
+      if (tx.transactionDate < windowStart) continue;
+
+      let usage = usageByAgent.get(tx.agentId);
+      if (!usage) {
+        usage = { cashInUsed: new Decimal(0), cashOutUsed: new Decimal(0) };
+        usageByAgent.set(tx.agentId, usage);
+      }
+      const amt = toDecimal(tx.amount);
+      if (tx.transactionType === MfsTransactionType.CASH_IN) {
+        usage.cashInUsed = usage.cashInUsed.plus(amt);
+      } else if (tx.transactionType === MfsTransactionType.CASH_OUT) {
+        usage.cashOutUsed = usage.cashOutUsed.plus(amt);
       }
     }
 
@@ -843,19 +952,41 @@ export class MfsCommissionsService {
     }
 
     return agents.map((agent) => {
+      const availableBalance = balanceByAgent.get(agent.id) ?? new Decimal(0);
+      const pendingCashOuts =
+        pendingCashOutByAgent.get(agent.id) ?? new Decimal(0);
+      const cashOutLimit = Decimal.max(
+        0,
+        availableBalance.minus(pendingCashOuts),
+      );
+
       const effectiveSetting = settingByAgent.get(agent.id) ?? globalSetting;
-      const cashInLimit = effectiveSetting
-        ? formatMoney(
+      let cashInLimit: Decimal;
+      if (effectiveSetting) {
+        const usage = usageByAgent.get(agent.id);
+        const cashInUsed = usage?.cashInUsed ?? new Decimal(0);
+        const cashOutUsed = usage?.cashOutUsed ?? new Decimal(0);
+        if (effectiveSetting.limitMode === MfsLimitMode.SEPARATE) {
+          const configuredCashInLimit = toDecimal(
             effectiveSetting.dailyCashInLimit ??
               effectiveSetting.dailyCombinedLimit,
-          )
-        : '0.00';
-      const cashOutLimit = effectiveSetting
-        ? formatMoney(
-            effectiveSetting.dailyCashOutLimit ??
-              effectiveSetting.dailyCombinedLimit,
-          )
-        : '0.00';
+          );
+          cashInLimit = Decimal.max(0, configuredCashInLimit.minus(cashInUsed));
+        } else {
+          const combinedLimit = toDecimal(effectiveSetting.dailyCombinedLimit);
+          cashInLimit = Decimal.max(
+            0,
+            combinedLimit.minus(cashInUsed).minus(cashOutUsed),
+          );
+        }
+      } else {
+        const category = agent.agentCategoryId
+          ? categoryById.get(agent.agentCategoryId)
+          : undefined;
+        cashInLimit = category
+          ? toDecimal(category.maxAmount)
+          : toDecimal(agent.securityDepositAmount ?? 0);
+      }
 
       return {
         id: agent.id,
@@ -868,9 +999,9 @@ export class MfsCommissionsService {
         status: agent.status,
         agentCategory: agent.agentCategory,
         profileImage: agent.profileImage,
-        availableBalance: formatMoney(balanceByAgent.get(agent.id) ?? '0.00'),
-        cashInLimit,
-        cashOutLimit,
+        availableBalance: formatMoney(availableBalance),
+        cashInLimit: formatMoney(cashInLimit),
+        cashOutLimit: formatMoney(cashOutLimit),
         paymentMethods: paymentMethodsByAgent.get(agent.id) ?? [],
       };
     });

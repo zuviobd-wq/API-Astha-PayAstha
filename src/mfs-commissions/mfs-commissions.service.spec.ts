@@ -963,6 +963,7 @@ describe('MfsCommissionsService (Model B)', () => {
   });
 
   it('lists all cash operation agents with balances, cash-in/cash-out limits, and payment methods in O(n)', async () => {
+    const now = new Date('2026-12-13T10:00:00Z');
     const mockAgents = [
       {
         id: 10,
@@ -974,6 +975,9 @@ describe('MfsCommissionsService (Model B)', () => {
         nidNumber: '1234567890',
         status: 'ACTIVE',
         agentCategory: 'B',
+        agentCategoryId: 4,
+        securityDepositAmount: '50000.00',
+        securityDepositApprovedAt: new Date('2026-12-01T00:00:00Z'),
         profileImage: null,
       },
       {
@@ -986,6 +990,9 @@ describe('MfsCommissionsService (Model B)', () => {
         nidNumber: '9876543210',
         status: 'ACTIVE',
         agentCategory: 'A',
+        agentCategoryId: 5,
+        securityDepositAmount: '20000.00',
+        securityDepositApprovedAt: new Date('2026-12-01T00:00:00Z'),
         profileImage: null,
       },
     ];
@@ -997,14 +1004,74 @@ describe('MfsCommissionsService (Model B)', () => {
           dailyCombinedLimit: '100000.00',
           dailyCashInLimit: '150000.00',
           dailyCashOutLimit: '80000.00',
+          limitMode: MfsLimitMode.COMBINED,
+          resetPolicy: MfsLimitResetPolicy.CALENDAR_DAY,
         },
         {
           agentId: 10,
           dailyCombinedLimit: '200000.00',
           dailyCashInLimit: '250000.00',
           dailyCashOutLimit: '120000.00',
+          limitMode: MfsLimitMode.SEPARATE,
+          resetPolicy: MfsLimitResetPolicy.CALENDAR_DAY,
         },
       ]),
+    };
+
+    let txQueryCall = 0;
+    const txRepo = {
+      createQueryBuilder: () => {
+        txQueryCall += 1;
+        if (txQueryCall === 1) {
+          return {
+            select: () => ({
+              addSelect: () => ({
+                where: () => ({
+                  andWhere: () => ({
+                    andWhere: () => ({
+                      andWhere: () => ({
+                        andWhere: () => ({
+                          groupBy: () => ({
+                            getRawMany: vi.fn().mockResolvedValue([
+                              { agentId: '10', total: '5000.00' },
+                            ]),
+                          }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            where: () => ({
+              andWhere: () => ({
+                andWhere: () => ({
+                  andWhere: () => ({
+                    getMany: vi.fn().mockResolvedValue([
+                      {
+                        agentId: 10,
+                        transactionType: MfsTransactionType.CASH_IN,
+                        amount: '20000.00',
+                        transactionDate: new Date('2026-12-13T08:00:00Z'),
+                      },
+                      {
+                        agentId: 20,
+                        transactionType: MfsTransactionType.CASH_OUT,
+                        amount: '15000.00',
+                        transactionDate: new Date('2026-12-13T09:00:00Z'),
+                      },
+                    ]),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      },
     };
 
     const dataSource = {
@@ -1032,6 +1099,15 @@ describe('MfsCommissionsService (Model B)', () => {
           return {
             find: vi.fn().mockResolvedValue([
               { agentId: 10, balance: '55000.00' },
+              { agentId: 20, balance: '12000.00' },
+            ]),
+          };
+        }
+        if (entity.name === 'InvestmentPlan') {
+          return {
+            find: vi.fn().mockResolvedValue([
+              { id: 4, maxAmount: '50000.00' },
+              { id: 5, maxAmount: '30000.00' },
             ]),
           };
         }
@@ -1068,7 +1144,7 @@ describe('MfsCommissionsService (Model B)', () => {
     const service = new MfsCommissionsService(
       {} as never,
       settingRepo as never,
-      {} as never,
+      txRepo as never,
       {} as never,
       {} as never,
       {} as never,
@@ -1077,23 +1153,27 @@ describe('MfsCommissionsService (Model B)', () => {
       { record: vi.fn() } as never,
     );
 
-    const rows = await service.listAdminCashOperationAgents();
+    const rows = await service.listAdminCashOperationAgents(now);
 
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       id: 10,
       availableBalance: '55000.00',
-      cashInLimit: '250000.00',
-      cashOutLimit: '120000.00',
+      // SEPARATE mode: 250000 - 20000 cash-in used = 230000.00
+      cashInLimit: '230000.00',
+      // Available balance 55000 - 5000 pending cash-out = 50000.00
+      cashOutLimit: '50000.00',
       paymentMethods: [
         expect.objectContaining({ name: 'bKash', accountNumber: '01711111111' }),
       ],
     });
     expect(rows[1]).toMatchObject({
       id: 20,
-      availableBalance: '0.00',
-      cashInLimit: '150000.00',
-      cashOutLimit: '80000.00',
+      availableBalance: '12000.00',
+      // COMBINED mode: 100000 - 15000 total used = 85000.00
+      cashInLimit: '85000.00',
+      // Available balance 12000 - 0 pending cash-out = 12000.00
+      cashOutLimit: '12000.00',
       paymentMethods: [
         expect.objectContaining({ name: 'City Bank', accountNumber: '12345678' }),
       ],
