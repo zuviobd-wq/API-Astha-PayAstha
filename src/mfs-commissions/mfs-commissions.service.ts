@@ -750,6 +750,132 @@ export class MfsCommissionsService {
     };
   }
 
+  async listAdminCashOperationAgents() {
+    const agents = await this.dataSource
+      .getRepository(User)
+      .createQueryBuilder('agent')
+      .innerJoin('agent.role', 'role')
+      .where('agent.deletedAt IS NULL')
+      .andWhere('role.name IN (:...roles)', {
+        roles: [RoleName.AGENT, RoleName.STAR],
+      })
+      .select([
+        'agent.id',
+        'agent.fullName',
+        'agent.email',
+        'agent.phone',
+        'agent.businessName',
+        'agent.address',
+        'agent.nidNumber',
+        'agent.status',
+        'agent.agentCategory',
+        'agent.profileImage',
+      ])
+      .orderBy('agent.fullName', 'ASC')
+      .addOrderBy('agent.id', 'ASC')
+      .getMany();
+
+    if (agents.length === 0) return [];
+
+    const agentIds = agents.map((agent) => agent.id);
+
+    const [balances, settings, paymentAccounts] = await Promise.all([
+      this.dataSource.getRepository(AgentBalance).find({
+        where: { agentId: In(agentIds) },
+      }),
+      this.settingRepo.find({
+        where: [{ agentId: IsNull() }, { agentId: In(agentIds) }],
+      }),
+      this.dataSource.getRepository(AgentPaymentAccount).find({
+        where: {
+          agentId: In(agentIds),
+          deletedAt: IsNull(),
+        },
+        order: { isActive: 'DESC', id: 'ASC' },
+      }),
+    ]);
+
+    const balanceByAgent = new Map<number, string>();
+    for (const balance of balances) {
+      balanceByAgent.set(balance.agentId, balance.balance);
+    }
+
+    let globalSetting: MfsCommissionSetting | null = null;
+    const settingByAgent = new Map<number, MfsCommissionSetting>();
+    for (const setting of settings) {
+      if (setting.agentId === null) {
+        globalSetting = setting;
+      } else {
+        settingByAgent.set(setting.agentId, setting);
+      }
+    }
+
+    const paymentMethodsByAgent = new Map<
+      number,
+      Array<{
+        id: number;
+        methodType: string;
+        name: string;
+        accountNumber: string;
+        accountHolderName: string;
+        isActive: boolean;
+      }>
+    >();
+    for (const account of paymentAccounts) {
+      const name =
+        account.methodType === 'BANK'
+          ? (account.bankName?.trim() || 'Bank')
+          : (account.providerName?.trim() || 'Mobile Banking');
+      const entry = {
+        id: account.id,
+        methodType: account.methodType,
+        name,
+        accountNumber: account.accountNumber,
+        accountHolderName: account.accountHolderName,
+        isActive: account.isActive,
+      };
+      const list = paymentMethodsByAgent.get(account.agentId);
+      if (list) {
+        list.push(entry);
+      } else {
+        paymentMethodsByAgent.set(account.agentId, [entry]);
+      }
+    }
+
+    return agents.map((agent) => {
+      const effectiveSetting = settingByAgent.get(agent.id) ?? globalSetting;
+      const cashInLimit = effectiveSetting
+        ? formatMoney(
+            effectiveSetting.dailyCashInLimit ??
+              effectiveSetting.dailyCombinedLimit,
+          )
+        : '0.00';
+      const cashOutLimit = effectiveSetting
+        ? formatMoney(
+            effectiveSetting.dailyCashOutLimit ??
+              effectiveSetting.dailyCombinedLimit,
+          )
+        : '0.00';
+
+      return {
+        id: agent.id,
+        fullName: agent.fullName,
+        email: agent.email,
+        phone: agent.phone,
+        businessName: agent.businessName,
+        address: agent.address,
+        nidNumber: agent.nidNumber,
+        status: agent.status,
+        agentCategory: agent.agentCategory,
+        profileImage: agent.profileImage,
+        availableBalance: formatMoney(balanceByAgent.get(agent.id) ?? '0.00'),
+        cashInLimit,
+        cashOutLimit,
+        paymentMethods: paymentMethodsByAgent.get(agent.id) ?? [],
+      };
+    });
+  }
+
   async searchAdminCashOperationAgents(search: string) {
     const term = search.trim();
     if (term.length < 2) return [];

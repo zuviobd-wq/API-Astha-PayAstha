@@ -551,6 +551,15 @@ export class MfsCommissionsController {
     return { success: true, message: 'Agent balance summary loaded', data };
   }
 
+  @Get('admin/cash-operations/agents')
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @RequirePermissions('mfs_transactions.manage')
+  @ApiOperation({ summary: 'Admin: list all agents with balances, cash-in/cash-out limits, and saved payment methods' })
+  async listAdminCashOperationAgents() {
+    const data = await this.mfsService.listAdminCashOperationAgents();
+    return { success: true, message: 'Cash operation agents loaded', data };
+  }
+
   @Get('admin/agents/search')
   @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')

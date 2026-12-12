@@ -961,4 +961,142 @@ describe('MfsCommissionsService (Model B)', () => {
       }),
     );
   });
+
+  it('lists all cash operation agents with balances, cash-in/cash-out limits, and payment methods in O(n)', async () => {
+    const mockAgents = [
+      {
+        id: 10,
+        fullName: 'Rahim Agent',
+        email: 'rahim@example.com',
+        phone: '01711000001',
+        businessName: 'Rahim Telecom',
+        address: 'Dhaka',
+        nidNumber: '1234567890',
+        status: 'ACTIVE',
+        agentCategory: 'B',
+        profileImage: null,
+      },
+      {
+        id: 20,
+        fullName: 'Karim Agent',
+        email: 'karim@example.com',
+        phone: '01811000002',
+        businessName: 'Karim Store',
+        address: 'Chattogram',
+        nidNumber: '9876543210',
+        status: 'ACTIVE',
+        agentCategory: 'A',
+        profileImage: null,
+      },
+    ];
+
+    const settingRepo = {
+      find: vi.fn().mockResolvedValue([
+        {
+          agentId: null,
+          dailyCombinedLimit: '100000.00',
+          dailyCashInLimit: '150000.00',
+          dailyCashOutLimit: '80000.00',
+        },
+        {
+          agentId: 10,
+          dailyCombinedLimit: '200000.00',
+          dailyCashInLimit: '250000.00',
+          dailyCashOutLimit: '120000.00',
+        },
+      ]),
+    };
+
+    const dataSource = {
+      getRepository: (entity: { name: string }) => {
+        if (entity.name === 'User') {
+          return {
+            createQueryBuilder: () => ({
+              innerJoin: () => ({
+                where: () => ({
+                  andWhere: () => ({
+                    select: () => ({
+                      orderBy: () => ({
+                        addOrderBy: () => ({
+                          getMany: vi.fn().mockResolvedValue(mockAgents),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (entity.name === 'AgentBalance') {
+          return {
+            find: vi.fn().mockResolvedValue([
+              { agentId: 10, balance: '55000.00' },
+            ]),
+          };
+        }
+        if (entity.name === 'AgentPaymentAccount') {
+          return {
+            find: vi.fn().mockResolvedValue([
+              {
+                id: 1,
+                agentId: 10,
+                methodType: 'MOBILE_BANKING',
+                providerName: 'bKash',
+                bankName: null,
+                accountNumber: '01711111111',
+                accountHolderName: 'Rahim',
+                isActive: true,
+              },
+              {
+                id: 2,
+                agentId: 20,
+                methodType: 'BANK',
+                providerName: null,
+                bankName: 'City Bank',
+                accountNumber: '12345678',
+                accountHolderName: 'Karim',
+                isActive: true,
+              },
+            ]),
+          };
+        }
+        return {};
+      },
+    };
+
+    const service = new MfsCommissionsService(
+      {} as never,
+      settingRepo as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      dataSource as never,
+      { record: vi.fn() } as never,
+    );
+
+    const rows = await service.listAdminCashOperationAgents();
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      id: 10,
+      availableBalance: '55000.00',
+      cashInLimit: '250000.00',
+      cashOutLimit: '120000.00',
+      paymentMethods: [
+        expect.objectContaining({ name: 'bKash', accountNumber: '01711111111' }),
+      ],
+    });
+    expect(rows[1]).toMatchObject({
+      id: 20,
+      availableBalance: '0.00',
+      cashInLimit: '150000.00',
+      cashOutLimit: '80000.00',
+      paymentMethods: [
+        expect.objectContaining({ name: 'City Bank', accountNumber: '12345678' }),
+      ],
+    });
+  });
 });
