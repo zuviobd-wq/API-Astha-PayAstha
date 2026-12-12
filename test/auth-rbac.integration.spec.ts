@@ -18,6 +18,7 @@ import { RoleName } from '../src/common/enums/role-name.enum.js';
 import { UserStatus } from '../src/common/enums/user-status.enum.js';
 import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard.js';
 import { DashboardController } from '../src/dashboard/dashboard.controller.js';
+import { DashboardService } from '../src/dashboard/dashboard.service.js';
 import { Permission } from '../src/permissions/entities/permission.entity.js';
 import { UserPermission } from '../src/permissions/entities/user-permission.entity.js';
 import { PermissionsService } from '../src/permissions/permissions.service.js';
@@ -145,6 +146,12 @@ describe('Auth & RBAC HTTP Integration', () => {
             findAll: vi.fn().mockResolvedValue({ items: [], meta: { total: 0, page: 1, limit: 20, totalPages: 0 } }),
           },
         },
+        {
+          provide: DashboardService,
+          useValue: {
+            getAdminOverview: vi.fn().mockResolvedValue({ generatedAt: '2026-12-12T00:00:00Z' }),
+          },
+        },
       ],
     }).compile();
 
@@ -196,9 +203,20 @@ describe('Auth & RBAC HTTP Integration', () => {
       .expect(200);
 
     await request(app.getHttpServer())
+      .get('/api/v1/dashboard/admin-overview')
+      .set('Authorization', `Bearer ${empToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
       .get('/api/v1/audit-logs')
       .set('Authorization', `Bearer ${empToken}`)
       .expect(403);
+
+    currentEmployeePermissions = ['dashboard.view', 'audit_logs.view'];
+    await request(app.getHttpServer())
+      .get('/api/v1/audit-logs')
+      .set('Authorization', `Bearer ${empToken}`)
+      .expect(200);
   });
 
   it('immediately blocks access when permission is revoked without re-issuing JWT', async () => {

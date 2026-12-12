@@ -143,7 +143,6 @@ export class UsersController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'role', required: false, enum: RoleName })
   @ApiQuery({ name: 'status', required: false, enum: UserStatus })
-  @RequirePermissions('employees.view')
   async listUsers(
     @CurrentUser() actor: AuthenticatedUser,
     @Query('page') page?: string,
@@ -165,8 +164,8 @@ export class UsersController {
   }
 
   @Get(':id/nid-documents/:side')
-  @Roles(RoleName.ADMIN)
-  @RequirePermissions('employees.view')
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @RequirePermissions('users.view')
   @ApiProduces('image/jpeg', 'image/png', 'image/webp')
   @ApiOperation({ summary: 'Get an agent NID image (ADMIN only)' })
   async getNidDocument(
@@ -194,7 +193,6 @@ export class UsersController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get user details by serial ID' })
-  @RequirePermissions('employees.view')
   async getUserById(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,
@@ -212,7 +210,6 @@ export class UsersController {
   @ApiConsumes('application/json', 'multipart/form-data')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Update user details' })
-  @RequirePermissions('employees.update')
   async updateUser(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,
@@ -240,7 +237,6 @@ export class UsersController {
   @Patch(':id/status')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Update user account status (ACTIVE/INACTIVE/SUSPENDED)' })
-  @RequirePermissions('employees.update')
   async updateUserStatus(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,
@@ -266,7 +262,6 @@ export class UsersController {
   @Delete(':id')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Soft-delete user account' })
-  @RequirePermissions('employees.delete')
   async deleteUser(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,

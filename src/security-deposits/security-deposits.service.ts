@@ -4,6 +4,8 @@ import { Decimal } from 'decimal.js';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
+import { AgentCategory } from '../common/enums/agent-category.enum.js';
+import { CategoryTier } from '../common/enums/category-tier.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { PaymentMethod } from '../payment-methods/entities/payment-method.entity.js';
@@ -335,6 +337,16 @@ export class SecurityDepositsService {
         agent.securityDepositAmount = new Decimal(agent.securityDepositAmount ?? 0).plus(payment.amount).toFixed(2);
         agent.securityDepositApprovedAt ??= new Date();
         agent.agentCategoryId = payment.categoryId;
+        const categoryRepo = manager.getRepository(InvestmentPlan);
+        const category = typeof categoryRepo?.findOne === 'function'
+          ? await categoryRepo.findOne({ where: { id: payment.categoryId }, withDeleted: true })
+          : null;
+        const resolvedTier = category?.categoryTier ?? payment.categoryTier;
+        if (resolvedTier === CategoryTier.A) {
+          agent.agentCategory = AgentCategory.A;
+        } else if (resolvedTier === CategoryTier.B) {
+          agent.agentCategory = AgentCategory.B;
+        }
         await users.save(agent);
 
       } else {

@@ -93,7 +93,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/dashboard-summary')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin dashboard lifetime transaction summary by category and agent' })
   async getAdminDashboardSummary() {
@@ -370,7 +370,7 @@ export class MfsCommissionsController {
   // ==================== ADMIN ENDPOINTS ====================
 
   @Get('admin/cash-in-requests')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list agent Cash-in requests with verification details' })
   async listAdminCashInRequests(
@@ -401,7 +401,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/cash-operation-requests')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list cash-in and cash-out requests awaiting review' })
   async listAdminCashOperationRequests(
@@ -423,7 +423,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/agents/:agentId/cash-operation-requests')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Admin: create an agent cash-in or cash-out request' })
@@ -442,7 +442,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/agents/:agentId/cash-operation-limits')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: get current backend-calculated cash operation limits for an agent' })
   async getAdminAgentCashOperationLimits(@Param('agentId', ParseIntPipe) agentId: number) {
@@ -451,7 +451,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/cash-operation-requests/:id/approve')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.verify')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Admin: approve payment proof and post cash operation to the ledger' })
@@ -470,7 +470,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/cash-operation-requests/:id/reject')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.verify')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Admin: reject a cash operation request with a reason' })
@@ -489,7 +489,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/cash-operation-requests/:id/proof')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   async getAdminCashOperationProof(
     @CurrentUser() actor: AuthenticatedUser,
@@ -508,7 +508,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/cash-in-requests/:id/approve')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.verify')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Admin: approve a Tier A agent Cash-in request' })
@@ -525,7 +525,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/cash-in-requests/:id/reject')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.verify')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Admin: reject a Cash-in request with a permanent reason' })
@@ -542,7 +542,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/agents/:agentId/balance-summary')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: get agent profile and lifetime balance summary' })
   async getAdminAgentBalanceSummary(@Param('agentId', ParseIntPipe) agentId: number) {
@@ -551,7 +551,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/agents/search')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: search agents by profile or saved payment account' })
   async searchAdminCashOperationAgents(@Query('search') search = '') {
@@ -560,7 +560,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/transactions/:transactionId/messages')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   async listAdminTransactionMessages(
     @CurrentUser() actor: AuthenticatedUser,
@@ -571,7 +571,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/mfs/transactions/:transactionId/messages')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiSecurity('csrf')
   @ApiConsumes('multipart/form-data')
@@ -597,7 +597,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/transactions/:transactionId/messages/:messageId/attachment')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   async getAdminTransactionMessageAttachment(
     @CurrentUser() actor: AuthenticatedUser,
@@ -674,7 +674,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/agents/:agentId/cash-out')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Admin: perform a Tier A Cash-out for an agent' })
@@ -691,7 +691,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/agents/:agentId/cash-in')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Admin: immediately credit an agent balance and request acknowledgement' })
@@ -708,7 +708,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/agents/:agentId/balance-cycle-history')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: inspect the agent’s lifetime balance cycle' })
   async getAdminAgentBalanceCycleHistory(
@@ -738,7 +738,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/channels')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list all MFS payment channels' })
   async listAdminChannels() {
@@ -747,7 +747,7 @@ export class MfsCommissionsController {
   }
 
   @Patch('admin/mfs/channels/:id')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: update MFS payment channel' })
   async updateAdminChannel(
@@ -766,7 +766,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/settings')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list global & per-agent MFS settings' })
   async listAdminSettings() {
@@ -775,7 +775,7 @@ export class MfsCommissionsController {
   }
 
   @Put('admin/mfs/settings')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({
     summary: 'Admin: upsert global default or agent-specific MFS rates & limits',
@@ -794,7 +794,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/transactions')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list all agents MFS transactions with filters' })
   async listAdminTransactions(
@@ -825,7 +825,7 @@ export class MfsCommissionsController {
   }
 
   @Post('admin/mfs/transactions/:id/verify')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.verify')
   @ApiOperation({
     summary:
@@ -854,7 +854,7 @@ export class MfsCommissionsController {
   }
 
   @Patch('admin/mfs/transactions/:id/status')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.verify')
   @ApiOperation({
     summary:
@@ -876,7 +876,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/commissions')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: list all MFS transaction commissions' })
   async listAdminCommissions(
@@ -905,7 +905,7 @@ export class MfsCommissionsController {
   }
 
   @Get('admin/mfs/reports')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({
     summary:

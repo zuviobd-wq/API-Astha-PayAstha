@@ -21,41 +21,41 @@ export class SecurityDepositsController {
   constructor(private readonly service: SecurityDepositsService) {}
 
   @Get('agent/security-deposit')
-  @Roles(RoleName.AGENT)
+  @Roles(RoleName.AGENT, RoleName.STAR)
   async context(@CurrentUser() user: AuthenticatedUser) {
     return { success: true, data: await this.service.agentContext(user.id) };
   }
 
   @Get('agent/security-deposit/history')
-  @Roles(RoleName.AGENT)
+  @Roles(RoleName.AGENT, RoleName.STAR)
   async history(@CurrentUser() user: AuthenticatedUser) {
     const data = await this.service.agentContext(user.id);
     return { success: true, data: data.history };
   }
 
   @Get('agent/security-deposit/returns')
-  @Roles(RoleName.AGENT)
+  @Roles(RoleName.AGENT, RoleName.STAR)
   async returnContext(@CurrentUser() user: AuthenticatedUser) {
     return { success: true, data: await this.service.agentReturnContext(user.id) };
   }
 
   @Post('agent/security-deposit/returns')
   @ApiSecurity('csrf')
-  @Roles(RoleName.AGENT)
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.create')
   async requestReturn(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateSecurityDepositReturnDto) {
     return { success: true, message: 'Security deposit return request submitted for admin review', data: await this.service.requestReturn(user.id, dto) };
   }
 
   @Get('admin/security-deposit/returns')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('users.view')
   async listReturns(@Query('status') status?: SecurityDepositReturnStatus) {
     return { success: true, data: await this.service.listAdminReturns(status) };
   }
 
   @Get('admin/security-deposit/balances')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('users.view')
   async listDepositBalances() {
     return { success: true, data: await this.service.listAdminDepositBalances() };
@@ -63,7 +63,7 @@ export class SecurityDepositsController {
 
   @Post('admin/security-deposit/returns/:id/approve')
   @ApiSecurity('csrf')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('users.update')
   async approveReturn(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ProcessSecurityDepositReturnDto) {
     return { success: true, message: 'Security deposit returned; amount removed from the agent deposit balance', data: await this.service.reviewReturn(admin, id, 'approve', dto.adminRemarks) };
@@ -71,7 +71,7 @@ export class SecurityDepositsController {
 
   @Post('admin/security-deposit/returns/:id/reject')
   @ApiSecurity('csrf')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('users.update')
   async rejectReturn(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ProcessSecurityDepositReturnDto) {
     return { success: true, message: 'Security deposit return request rejected', data: await this.service.reviewReturn(admin, id, 'reject', dto.adminRemarks) };
@@ -79,14 +79,14 @@ export class SecurityDepositsController {
 
   @Post('agent/security-deposit/payments')
   @ApiSecurity('csrf')
-  @Roles(RoleName.AGENT)
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('security_deposit_payments.create')
   async submit(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateSecurityDepositPaymentDto) {
     return { success: true, message: 'Security deposit payment submitted for verification', data: await this.service.create(user.id, dto) };
   }
 
   @Get('admin/security-deposit/payments')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('users.view')
   async list(@Query('status') status?: string, @Query('agentId') agentId?: string, @Query('categoryId') categoryId?: string, @Query('paymentMethodId') paymentMethodId?: string, @Query('search') search?: string, @Query('from') from?: string, @Query('to') to?: string) {
     const data = await this.service.listAdmin({ status, agentId: agentId ? Number(agentId) : undefined, categoryId: categoryId ? Number(categoryId) : undefined, paymentMethodId: paymentMethodId ? Number(paymentMethodId) : undefined, search, from, to });
@@ -95,7 +95,7 @@ export class SecurityDepositsController {
 
   @Post('admin/security-deposit/payments/:id/approve')
   @ApiSecurity('csrf')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('users.update')
   async approve(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseIntPipe) id: number) {
     return { success: true, message: 'Security deposit approved and added to the agent available balance and deposit limit', data: await this.service.review(admin, id, 'approve') };
@@ -103,7 +103,7 @@ export class SecurityDepositsController {
 
   @Post('admin/security-deposit/payments/:id/reject')
   @ApiSecurity('csrf')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('users.update')
   async reject(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: RejectSecurityDepositPaymentDto) {
     return { success: true, message: 'Security deposit payment rejected', data: await this.service.review(admin, id, 'reject', dto.rejectionReason) };

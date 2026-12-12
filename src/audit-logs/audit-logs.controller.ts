@@ -28,7 +28,7 @@ export class AuditLogsController {
   @ApiOperation({ summary: 'List agent activity notifications for ADMIN' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('audit_logs.view')
   async listAgentActivity(
     @CurrentUser() admin: AuthenticatedUser,
@@ -45,7 +45,7 @@ export class AuditLogsController {
   @Patch('agent-activity/:id/read')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Mark an agent activity notification as read' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('audit_logs.view')
   async markAgentActivityRead(
     @CurrentUser() admin: AuthenticatedUser,
@@ -63,7 +63,7 @@ export class AuditLogsController {
   @ApiQuery({ name: 'action', required: false, type: String })
   @ApiQuery({ name: 'actorUserId', required: false, type: Number })
   @ApiQuery({ name: 'targetUserId', required: false, type: Number })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('audit_logs.view')
   async listAuditLogs(
     @Query('page') page?: string,

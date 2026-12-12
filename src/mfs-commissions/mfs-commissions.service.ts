@@ -298,6 +298,15 @@ export class MfsCommissionsService {
       status: CommissionStatus.AVAILABLE,
     }));
 
+    const userRepo = manager.getRepository(User);
+    if (typeof userRepo?.createQueryBuilder === 'function') {
+      await userRepo
+        .createQueryBuilder('u')
+        .setLock('pessimistic_write')
+        .where('u.id = :id', { id: tx.agentId })
+        .getOne();
+    }
+
     const ledgerRepo = manager.getRepository(CommissionLedger);
     const latest = await ledgerRepo.createQueryBuilder('entry')
       .setLock('pessimistic_write')
@@ -370,6 +379,29 @@ export class MfsCommissionsService {
         const amount = toDecimal(dto.amount);
         if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
           throw new BadRequestException(`Amount must be between ৳${formatMoney(category.minAmount)} and ৳${formatMoney(category.maxAmount)}`);
+        }
+        const balance = await this.lockAgentBalance(manager, user.id);
+        const pendingCashIns = await this.getPendingCashInAmount(manager, user.id, now);
+        const depositLimit = toDecimal(user.securityDepositAmount ?? 0);
+        const cashInCapacity = Decimal.max(
+          0,
+          depositLimit.minus(toDecimal(balance.balance)).minus(pendingCashIns),
+        );
+        if (amount.gt(cashInCapacity)) {
+          throw new BadRequestException(
+            `Cash-in exceeds your available security-deposit limit. Maximum cash-in: ৳${formatMoney(cashInCapacity)}`,
+          );
+        }
+        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
+          manager,
+          user.id,
+          MfsTransactionType.CASH_IN,
+          now,
+        );
+        if (dailyRemaining !== null && amount.gt(dailyRemaining)) {
+          throw new BadRequestException(
+            `Cash-in exceeds your daily remaining limit of ৳${formatMoney(dailyRemaining)}.`,
+          );
         }
         const rate = '0.00';
         const commissionAmount = '0.00';
@@ -463,10 +495,37 @@ export class MfsCommissionsService {
         if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
           throw new BadRequestException(`Amount must be between ৳${formatMoney(category.minAmount)} and ৳${formatMoney(category.maxAmount)}`);
         }
+        const depositLimit = toDecimal(agent.securityDepositAmount ?? 0);
+        if (!agent.securityDepositApprovedAt || depositLimit.lte(0)) {
+          throw new BadRequestException('Agent must have an approved security deposit before cash-out.');
+        }
 
         const balance = await this.lockAgentBalance(manager, agentId);
-        if (amount.gt(toDecimal(balance.balance))) {
-          throw new BadRequestException(`Insufficient available balance. Available: ৳${formatMoney(balance.balance)}`);
+        const pendingCashOuts = await this.getPendingAdminCashOperationAmount(
+          manager,
+          agentId,
+          MfsTransactionType.CASH_OUT,
+          now,
+        );
+        const cashOutCapacity = Decimal.max(
+          0,
+          toDecimal(balance.balance).minus(pendingCashOuts),
+        );
+        if (amount.gt(cashOutCapacity)) {
+          throw new BadRequestException(
+            `Insufficient available balance. Available: ৳${formatMoney(cashOutCapacity)}`,
+          );
+        }
+        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
+          manager,
+          agentId,
+          MfsTransactionType.CASH_OUT,
+          now,
+        );
+        if (dailyRemaining !== null && amount.gt(dailyRemaining)) {
+          throw new BadRequestException(
+            `Cash-out exceeds daily remaining limit of ৳${formatMoney(dailyRemaining)}.`,
+          );
         }
         const commissionRate = agent.agentCategory === AgentCategory.B ? category.cashOutRate : '0.00';
         const commissionAmount = agent.agentCategory === AgentCategory.B
@@ -612,10 +671,31 @@ export class MfsCommissionsService {
         }));
 
         const balance = await this.lockAgentBalance(manager, agentId);
-        const cashInCapacity = Decimal.max(0, depositLimit.minus(toDecimal(balance.balance)));
+        const pendingCashIns = await this.getPendingCashInAmount(
+          manager,
+          agentId,
+          now,
+          tx.id,
+        );
+        const cashInCapacity = Decimal.max(
+          0,
+          depositLimit.minus(toDecimal(balance.balance)).minus(pendingCashIns),
+        );
         if (amount.gt(cashInCapacity)) {
           throw new BadRequestException(
             `Cash-in exceeds the available security-deposit limit. Maximum cash-in: ৳${formatMoney(cashInCapacity)}`,
+          );
+        }
+        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
+          manager,
+          agentId,
+          MfsTransactionType.CASH_IN,
+          now,
+          tx.id,
+        );
+        if (dailyRemaining !== null && amount.gt(dailyRemaining)) {
+          throw new BadRequestException(
+            `Cash-in exceeds daily remaining limit of ৳${formatMoney(dailyRemaining)}.`,
           );
         }
         await this.applyBalanceChange(manager, tx, 'ADMIN_CASH_IN', amount, new Decimal(0), `Admin cash-in ${tx.transactionCode}`);
@@ -757,9 +837,17 @@ export class MfsCommissionsService {
       .getMany();
   }
 
+  private isStaffChatActor(actor: AuthenticatedUser): boolean {
+    return (
+      actor.roleName === RoleName.ADMIN ||
+      (actor.roleName === RoleName.EMPLOYEE &&
+        actor.permissions.includes('mfs_transactions.manage'))
+    );
+  }
+
   async getAccessibleTransaction(actor: AuthenticatedUser, transactionId: number) {
     const transaction = await this.txRepo.findOne({ where: { id: transactionId } });
-    if (!transaction || (actor.roleName !== RoleName.ADMIN && transaction.agentId !== actor.id)) {
+    if (!transaction || (!this.isStaffChatActor(actor) && transaction.agentId !== actor.id)) {
       throw new NotFoundException('Transaction not found');
     }
     return transaction;
@@ -777,10 +865,11 @@ export class MfsCommissionsService {
       order: { createdAt: 'ASC', id: 'ASC' },
       take: 100,
     });
+    const isStaff = this.isStaffChatActor(actor);
     return messages.map(({ attachmentData: _attachmentData, ...message }) => ({
       ...message,
       attachmentUrl: message.attachmentMimeType
-        ? `/api/v1/${actor.roleName === RoleName.ADMIN ? 'admin' : 'agent'}/mfs/transactions/${transactionId}/messages/${message.id}/attachment`
+        ? `/api/v1/${isStaff ? 'admin' : 'agent'}/mfs/transactions/${transactionId}/messages/${message.id}/attachment`
         : null,
     }));
   }
@@ -814,7 +903,8 @@ export class MfsCommissionsService {
         readAt: null,
       }));
 
-      if (actor.roleName === RoleName.ADMIN) {
+      const isStaff = this.isStaffChatActor(actor);
+      if (isStaff) {
         const notificationRepo = manager.getRepository(AgentNotification);
         const notification = await notificationRepo.findOne({
           where: { mfsTransactionId: transactionId, notificationType: 'TRANSACTION_CHAT' },
@@ -840,7 +930,7 @@ export class MfsCommissionsService {
         ...message,
         attachmentData: undefined,
         attachmentUrl: file
-          ? `/api/v1/${actor.roleName === RoleName.ADMIN ? 'admin' : 'agent'}/mfs/transactions/${transactionId}/messages/${message.id}/attachment`
+          ? `/api/v1/${isStaff ? 'admin' : 'agent'}/mfs/transactions/${transactionId}/messages/${message.id}/attachment`
           : null,
       };
     });
@@ -1182,10 +1272,14 @@ export class MfsCommissionsService {
     now = new Date(),
   ) {
     const manualMethodName = dto.paymentMethodName?.trim() || null;
+    const destinationPaymentNumber = dto.destinationPaymentNumber?.trim() || '';
     const manualAccountHolder = dto.destinationAccountHolder?.trim() || null;
     const manualInstructions = dto.paymentInstructions?.trim() || null;
     if (!dto.paymentMethodId && !manualMethodName) {
       throw new BadRequestException('Enter a payment method name.');
+    }
+    if (!destinationPaymentNumber) {
+      throw new BadRequestException('Enter a payment number.');
     }
 
     const idempotencyKey = dto.idempotencyKey.trim();
@@ -1282,7 +1376,7 @@ export class MfsCommissionsService {
           senderAccountNumber: null,
           paymentScreenshotUrl: null,
           isAdminCashOperationRequest: true,
-          destinationPaymentNumber: dto.destinationPaymentNumber.trim(),
+          destinationPaymentNumber,
           destinationPaymentMethodName: resolvedMethodName,
           destinationAccountHolder: manualAccountHolder,
           paymentInstructions: manualInstructions,
@@ -1336,7 +1430,7 @@ export class MfsCommissionsService {
           tx,
           'ADMIN_CASH_OPERATION_REQUEST',
           title,
-          `Admin requested ${dto.transactionType === MfsTransactionType.CASH_IN ? 'cash-in' : 'cash-out'} of ৳${tx.amount}. Complete the payment and submit proof by ${tx.deadlineAt?.toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} (Dhaka time).`,
+          `Admin requested ${dto.transactionType === MfsTransactionType.CASH_IN ? 'cash-in' : 'cash-out'} of ৳${tx.amount} (${resolvedMethodName}: ${destinationPaymentNumber}). Complete the payment and submit proof by ${tx.deadlineAt?.toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} (Dhaka time).`,
         );
         await this.recordAdminFinancialAudit(
           manager,
@@ -1598,6 +1692,10 @@ export class MfsCommissionsService {
       .where('tx.agentId = :agentId', { agentId })
       .andWhere('tx.status IN (:...statuses)', { statuses: activeStatuses })
       .andWhere('tx.transactionDate >= :windowStart', { windowStart })
+      .andWhere('(tx.isAdminCashOperationRequest = false OR tx.status = :completed OR tx.deadlineAt > :now OR tx.proofSubmittedAt IS NOT NULL)', {
+        completed: MfsTransactionStatus.COMPLETED,
+        now,
+      })
       .getMany();
 
     const cashInUsed = recent
@@ -1750,6 +1848,10 @@ export class MfsCommissionsService {
         .where('tx.agentId = :agentId', { agentId: actor.id })
         .andWhere('tx.status IN (:...statuses)', { statuses: activeStatuses })
         .andWhere('tx.transactionDate >= :windowStart', { windowStart })
+        .andWhere('(tx.isAdminCashOperationRequest = false OR tx.status = :completed OR tx.deadlineAt > :now OR tx.proofSubmittedAt IS NOT NULL)', {
+          completed: MfsTransactionStatus.COMPLETED,
+          now,
+        })
         .getMany();
 
       if (setting.limitMode === MfsLimitMode.SEPARATE) {
@@ -2003,12 +2105,49 @@ export class MfsCommissionsService {
 
       if (tx.paymentMethodId != null && !tx.isAdminCashOperationRequest) {
         const category = tx.categoryId === null ? null : await manager.getRepository(InvestmentPlan).findOne({ where: { id: tx.categoryId } });
-        if (!category || category.categoryTier !== CategoryTier.A || tx.categoryTierSnapshot !== CategoryTier.A) {
-          throw new BadRequestException('Cash-in request category is no longer eligible for the Tier A balance cycle');
-        }
-        const agent = await manager.getRepository(User).findOne({ where: { id: tx.agentId }, relations: ['role'] });
-        if (!agent || agent.status !== UserStatus.ACTIVE || agent.agentCategory !== AgentCategory.A || ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName)) {
-          throw new BadRequestException('The agent account must be active to approve this Cash-in request');
+        if (tx.categoryTierSnapshot === CategoryTier.A) {
+          if (!category || category.categoryTier !== CategoryTier.A) {
+            throw new BadRequestException('Cash-in request category is no longer eligible for the Tier A balance cycle');
+          }
+          const agent = await manager.getRepository(User).findOne({ where: { id: tx.agentId }, relations: ['role'] });
+          if (!agent || agent.status !== UserStatus.ACTIVE || agent.agentCategory !== AgentCategory.A || ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName)) {
+            throw new BadRequestException('The agent account must be active to approve this Cash-in request');
+          }
+          const balance = await this.lockAgentBalance(manager, tx.agentId);
+          const pendingCashIns = await this.getPendingCashInAmount(manager, tx.agentId, now, tx.id);
+          const depositLimit = toDecimal(agent.securityDepositApprovedAt ? agent.securityDepositAmount ?? 0 : 0);
+          const cashInCapacity = Decimal.max(
+            0,
+            depositLimit.minus(toDecimal(balance.balance)).minus(pendingCashIns),
+          );
+          if (toDecimal(tx.amount).gt(cashInCapacity)) {
+            throw new ConflictException(
+              `Agent limits changed. This Cash-in request exceeds available deposit capacity (৳${formatMoney(cashInCapacity)}).`,
+            );
+          }
+          const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
+            manager,
+            tx.agentId,
+            MfsTransactionType.CASH_IN,
+            now,
+            tx.id,
+          );
+          if (dailyRemaining !== null && toDecimal(tx.amount).gt(dailyRemaining)) {
+            throw new ConflictException(
+              `Agent daily limit exceeded. Remaining Cash-in limit is ৳${formatMoney(dailyRemaining)}.`,
+            );
+          }
+        } else if (tx.categoryTierSnapshot === CategoryTier.B) {
+          if (!category || category.categoryTier !== CategoryTier.B) {
+            throw new BadRequestException('Transaction category is no longer eligible for Tier B');
+          }
+          const userRepo = manager.getRepository(User);
+          if (typeof userRepo?.findOne === 'function') {
+            const agent = await userRepo.findOne({ where: { id: tx.agentId }, relations: ['role'] });
+            if (!agent || agent.status !== UserStatus.ACTIVE || agent.agentCategory !== AgentCategory.B || ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName)) {
+              throw new BadRequestException('The agent account must be active to verify this Tier B transaction');
+            }
+          }
         }
       }
 
@@ -2089,6 +2228,15 @@ export class MfsCommissionsService {
           }),
         );
 
+        const userRepo = manager.getRepository(User);
+        if (typeof userRepo?.createQueryBuilder === 'function') {
+          await userRepo
+            .createQueryBuilder('u')
+            .setLock('pessimistic_write')
+            .where('u.id = :id', { id: savedTx.agentId })
+            .getOne();
+        }
+
         const ledgerRepo = manager.getRepository(CommissionLedger);
         const latestLedger = await ledgerRepo
           .createQueryBuilder('cl')
@@ -2136,7 +2284,7 @@ export class MfsCommissionsService {
           `Approved admin ${savedTx.transactionType.toLowerCase()} request ${savedTx.transactionCode}`,
           meta,
         );
-      } else if (savedTx.paymentMethodId !== null) {
+      } else if (savedTx.paymentMethodId !== null && savedTx.categoryTierSnapshot === CategoryTier.A) {
         await this.createAgentNotification(
           manager,
           savedTx,
@@ -2186,7 +2334,7 @@ export class MfsCommissionsService {
         throw new NotFoundException('MFS transaction not found');
       }
 
-      if (tx.paymentMethodId !== null || tx.categoryTierSnapshot === CategoryTier.A) {
+      if (tx.categoryTierSnapshot === CategoryTier.A) {
         const category = tx.categoryId === null
           ? null
           : await manager.getRepository(InvestmentPlan).findOne({ where: { id: tx.categoryId }, withDeleted: true });
@@ -2205,7 +2353,7 @@ export class MfsCommissionsService {
       }
 
       const wasCommissionGenerated = tx.commissionGenerated;
-      const wasCompleted = tx.status === MfsTransactionStatus.COMPLETED && wasCommissionGenerated;
+      const wasCompleted = tx.status === MfsTransactionStatus.COMPLETED;
       const isTerminal = [
         MfsTransactionStatus.FAILED,
         MfsTransactionStatus.REJECTED,
@@ -2248,17 +2396,23 @@ export class MfsCommissionsService {
         }
       }
 
-      if (tx.paymentMethodId !== null) {
+      if (tx.paymentMethodId !== null && tx.categoryTierSnapshot === CategoryTier.A) {
         const category = tx.categoryId === null ? null : await manager.getRepository(InvestmentPlan).findOne({ where: { id: tx.categoryId } });
-        if (!category || category.categoryTier !== CategoryTier.A || tx.categoryTierSnapshot !== CategoryTier.A) {
+        if (!category || category.categoryTier !== CategoryTier.A) {
           throw new BadRequestException('Cash-in request category is no longer eligible for the Tier A balance cycle');
         }
+        tx.performedById = actor.id;
+      } else if (tx.paymentMethodId !== null) {
         tx.performedById = actor.id;
       }
 
       const savedTx = await txRepo.save(tx);
 
-      if (savedTx.paymentMethodId !== null && savedTx.status === MfsTransactionStatus.REJECTED) {
+      if (
+        savedTx.paymentMethodId !== null &&
+        savedTx.categoryTierSnapshot === CategoryTier.A &&
+        savedTx.status === MfsTransactionStatus.REJECTED
+      ) {
         await this.createAgentNotification(
           manager,
           savedTx,
@@ -2311,6 +2465,15 @@ export class MfsCommissionsService {
         ) {
           existingComm.status = CommissionStatus.REVERSED;
           await commRepo.save(existingComm);
+
+          const userRepo = manager.getRepository(User);
+          if (typeof userRepo?.createQueryBuilder === 'function') {
+            await userRepo
+              .createQueryBuilder('u')
+              .setLock('pessimistic_write')
+              .where('u.id = :id', { id: savedTx.agentId })
+              .getOne();
+          }
 
           const ledgerRepo = manager.getRepository(CommissionLedger);
           const latestLedger = await ledgerRepo
@@ -2380,7 +2543,10 @@ export class MfsCommissionsService {
         this.withdrawalRepo.find({
           where: {
             agentId,
-            commissionModel: CommissionModelType.TRANSACTION,
+            commissionModel: In([
+              CommissionModelType.TRANSACTION,
+              CommissionModelType.FIXED,
+            ]),
           },
         }),
         this.getAgentBalance(agentId),
@@ -2469,8 +2635,10 @@ export class MfsCommissionsService {
     const fixedLedger = await this.ledgerRepo.findOne({
       where: { agentId, commissionModel: CommissionModelType.FIXED }, order: { id: 'DESC' },
     });
-    const availableCommissionBalance = toDecimal(latestLedger?.balanceAfter ?? 0)
-      .plus(toDecimal(fixedLedger?.balanceAfter ?? 0));
+    const transactionCommissionBalance = toDecimal(latestLedger?.balanceAfter ?? 0);
+    const fixedCommissionBalance = toDecimal(fixedLedger?.balanceAfter ?? 0);
+    const availableCommissionBalance = transactionCommissionBalance
+      .plus(fixedCommissionBalance);
     const totalCommissionEarned = activeCommissions
       .reduce((sum, commission) => sum.plus(toDecimal(commission.commissionAmount)), new Decimal(0))
       .plus(fixedActiveCommissions.reduce((sum, commission) => sum.plus(toDecimal(commission.commissionAmount)), new Decimal(0)));
@@ -2494,6 +2662,8 @@ export class MfsCommissionsService {
       todaysDailyCommission: formatMoney(todaysFixedCommission),
       monthlyCommission: formatMoney(monthlyCommission),
       availableCommissionBalance: formatMoney(availableCommissionBalance),
+      transactionCommissionBalance: formatMoney(transactionCommissionBalance),
+      fixedCommissionBalance: formatMoney(fixedCommissionBalance),
       pendingCommission: formatMoney(pendingCommission),
       withdrawnCommission: formatMoney(withdrawnCommission),
       agentBalance,

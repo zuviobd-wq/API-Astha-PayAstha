@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import {
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { formatMoney, toDecimal } from '../common/utils/decimal.util.js';
 import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
+import { User } from '../users/entities/user.entity.js';
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import type { CreateWithdrawalDto } from './dto/withdrawal.dto.js';
 import { Withdrawal } from './entities/withdrawal.entity.js';
@@ -54,6 +56,9 @@ export class WithdrawalsService {
         where: { idempotencyKey: dto.idempotencyKey },
       });
       if (existing) {
+        if (existing.agentId !== actor.id) {
+          throw new ConflictException('Idempotency key is already in use');
+        }
         return existing;
       }
     }
@@ -64,6 +69,14 @@ export class WithdrawalsService {
     const commissionModel = dto.commissionModel ?? CommissionModelType.FIXED;
 
     const saved = await this.dataSource.transaction(async (manager) => {
+      const userRepo = manager.getRepository(User);
+      if (typeof userRepo?.createQueryBuilder === 'function') {
+        await userRepo
+          .createQueryBuilder('u')
+          .setLock('pessimistic_write')
+          .where('u.id = :id', { id: actor.id })
+          .getOne();
+      }
       const ledgerRepo = manager.getRepository(CommissionLedger);
       const wdRepo = manager.getRepository(Withdrawal);
 
@@ -262,7 +275,15 @@ export class WithdrawalsService {
       wd.adminRemarks = remarks?.trim() ?? 'Rejected by admin';
       const savedWd = await wdRepo.save(wd);
 
-      // Release reserved hold back to agent's available balance
+      // Lock agent row before reading/appending CommissionLedger, then release reserved hold
+      const userRepo = manager.getRepository(User);
+      if (typeof userRepo?.createQueryBuilder === 'function') {
+        await userRepo
+          .createQueryBuilder('u')
+          .setLock('pessimistic_write')
+          .where('u.id = :id', { id: wd.agentId })
+          .getOne();
+      }
       const latestLedger = await ledgerRepo
         .createQueryBuilder('cl')
         .setLock('pessimistic_write')

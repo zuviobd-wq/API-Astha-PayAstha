@@ -44,6 +44,7 @@ export class CommissionsController {
 
   @Get('commissions/summary')
   @ApiOperation({ summary: 'Get authenticated agent commission overview summary' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('commissions.view')
   async summary(@CurrentUser() actor: AuthenticatedUser) {
     const data = await this.commissionsService.getAgentSummary(actor.id);
@@ -62,6 +63,7 @@ export class CommissionsController {
   @ApiQuery({ name: 'dateFrom', required: false, type: String })
   @ApiQuery({ name: 'dateTo', required: false, type: String })
   @ApiQuery({ name: 'search', required: false, type: String })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('commissions.view')
   async myCommissions(
     @CurrentUser() actor: AuthenticatedUser,
@@ -89,7 +91,7 @@ export class CommissionsController {
 
   @Get('admin/commissions')
   @ApiOperation({ summary: 'List all agent commissions (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('commissions.view')
   async listAdmin(
     @Query('page') page?: string,
@@ -116,7 +118,7 @@ export class CommissionsController {
 
   @Get('admin/commission-settings')
   @ApiOperation({ summary: 'List agent commission rate settings (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('commissions.manage')
   async listSettings() {
     const data = await this.commissionsService.listCommissionSettings();
@@ -130,7 +132,7 @@ export class CommissionsController {
   @Post('admin/commission-settings')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Set individual agent commission rate (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('commissions.manage')
   async setRate(
     @CurrentUser() actor: AuthenticatedUser,
@@ -155,7 +157,7 @@ export class CommissionsController {
   @Post('admin/commissions/generate')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Trigger daily commission generation (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('commissions.manage')
   async generate(@Body() dto: GenerateCommissionsDto) {
     const data = await this.commissionsService.generateDailyCommissions(

@@ -23,6 +23,7 @@ export class UserPermissionAssignmentItemDto {
 export class AssignUserPermissionsDto {
   @ApiProperty({ type: [UserPermissionAssignmentItemDto] })
   @IsArray()
+  @ArrayUnique((item: UserPermissionAssignmentItemDto) => item.permissionKey)
   @ValidateNested({ each: true })
   @Type(() => UserPermissionAssignmentItemDto)
   permissions: UserPermissionAssignmentItemDto[];

@@ -55,7 +55,7 @@ export class AgentPaymentAccountsController {
   }
 
   @Get('admin/agents/:agentId/payment-accounts')
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('mfs_transactions.manage')
   @ApiOperation({ summary: 'Admin: view an agent’s saved payout accounts' })
   async listForAdmin(@Param('agentId', ParseIntPipe) agentId: number) {

@@ -99,6 +99,9 @@ export class TransactionsService {
         where: { idempotencyKey: dto.idempotencyKey },
       });
       if (existingByIdem) {
+        if (existingByIdem.agentId !== actor.id) {
+          throw new ConflictException('Idempotency key is already in use');
+        }
         return existingByIdem;
       }
     }

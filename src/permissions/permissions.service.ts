@@ -205,11 +205,11 @@ export class PermissionsService {
       throw new ForbiddenException('Cannot modify ADMIN permissions');
     }
 
-    const uniqueKeys = Array.from(new Set(items.map((i) => i.permissionKey)));
-    const grantedKeys = items.filter((i) => i.granted).map((i) => i.permissionKey);
+    if (actor.roleName !== RoleName.ADMIN && actor.id === targetUser.id) {
+      throw new ForbiddenException('You cannot modify your own permissions');
+    }
 
-    // Prevent privilege escalation
-    this.validateDelegationAuthority(actor, targetUser.role.name, grantedKeys);
+    const uniqueKeys = Array.from(new Set(items.map((i) => i.permissionKey)));
 
     const foundPermissions =
       uniqueKeys.length > 0
@@ -232,6 +232,34 @@ export class PermissionsService {
       targetUser.roleId,
       targetUser.role.name,
     );
+
+    const rolePerms = await this.rolePermissionRepo.find({
+      where: { roleId: targetUser.roleId },
+      relations: ['permission'],
+    });
+    const nextEffectiveSet = new Set<string>(
+      rolePerms
+        .map((rp) => rp.permission?.permissionKey)
+        .filter((k): k is string => Boolean(k)),
+    );
+    for (const item of items) {
+      if (item.granted) {
+        nextEffectiveSet.add(item.permissionKey);
+      } else {
+        nextEffectiveSet.delete(item.permissionKey);
+      }
+    }
+
+    const previousSet = new Set(previousEffective);
+    const changedKeys = Array.from(
+      new Set([
+        ...Array.from(nextEffectiveSet).filter((k) => !previousSet.has(k)),
+        ...previousEffective.filter((k) => !nextEffectiveSet.has(k)),
+      ]),
+    );
+
+    // Prevent privilege escalation and horizontal permission wiping among employees
+    this.validateDelegationAuthority(actor, targetUser.role.name, changedKeys);
 
     await this.dataSource.transaction(async (manager) => {
       const upRepo = manager.getRepository(UserPermission);

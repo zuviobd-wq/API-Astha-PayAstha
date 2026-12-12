@@ -63,6 +63,34 @@ describe('Investment, Commission, Withdrawal & Transaction Limit Rules', () => {
         ),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('rejects cross-agent idempotencyKey reuse to prevent IDOR', async () => {
+      const wdService = new WithdrawalsService(
+        {
+          findOne: vi.fn().mockResolvedValue({
+            id: 77,
+            agentId: 999,
+            idempotencyKey: 'wd-shared-key',
+          }),
+        } as any,
+        { transaction: vi.fn() } as unknown as DataSource,
+        { record: vi.fn() } as any,
+      );
+
+      await expect(
+        wdService.create(
+          agentActor,
+          {
+            amount: 500,
+            paymentMethod: 'BKASH',
+            accountDetails: '01700000000',
+            idempotencyKey: 'wd-shared-key',
+          },
+          { ipAddress: '127.0.0.1', userAgent: 'Vitest' },
+          new Date('2026-12-06T10:00:00+06:00'), // Sunday
+        ),
+      ).rejects.toThrow(ConflictException);
+    });
   });
 
   describe('Daily Transaction Limit (24-Hour Window)', () => {

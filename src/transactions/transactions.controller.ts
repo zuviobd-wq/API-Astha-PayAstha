@@ -42,6 +42,7 @@ export class TransactionsController {
 
   @Get('transactions/limit')
   @ApiOperation({ summary: 'Get authenticated agent 24-hour transaction limit status' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('transactions.view')
   async getMyLimit(@CurrentUser() actor: AuthenticatedUser) {
     const data = await this.transactionsService.getDailyLimitStatus(actor.id);
@@ -55,6 +56,7 @@ export class TransactionsController {
   @Post('transactions')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Submit a transaction validated against 24-hour investment limit' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('transactions.create')
   async create(
     @CurrentUser() actor: AuthenticatedUser,
@@ -74,6 +76,7 @@ export class TransactionsController {
 
   @Get('transactions/my')
   @ApiOperation({ summary: 'List authenticated agent transactions' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('transactions.view')
   async myTransactions(
     @CurrentUser() actor: AuthenticatedUser,
@@ -93,7 +96,7 @@ export class TransactionsController {
 
   @Get('admin/transactions')
   @ApiOperation({ summary: 'List all agent transactions (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('transactions.manage')
   async listAdmin(
     @Query('page') page?: string,
@@ -115,7 +118,7 @@ export class TransactionsController {
   @Patch('admin/transactions/:id/complete')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Mark a pending agent payout as paid after sending funds' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('transactions.manage')
   async completeAdmin(
     @CurrentUser() admin: AuthenticatedUser,
@@ -132,7 +135,7 @@ export class TransactionsController {
   @Patch('admin/transactions/:id/reject')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Reject a pending agent payout request' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('transactions.manage')
   async rejectAdmin(
     @CurrentUser() admin: AuthenticatedUser,

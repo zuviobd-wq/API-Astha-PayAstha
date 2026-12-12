@@ -65,7 +65,7 @@ export class InvestmentPlansController {
   @ApiBearerAuth('bearer')
   @ApiCookieAuth('cookie')
   @ApiOperation({ summary: 'List categories with filters and pagination (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('categories.view')
   async listAdmin(
     @Query('page') page?: string,
@@ -92,7 +92,7 @@ export class InvestmentPlansController {
   @ApiBearerAuth('bearer')
   @ApiCookieAuth('cookie')
   @ApiOperation({ summary: 'Get category details for administration (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('categories.view')
   async getAdmin(@Param('id', ParseIntPipe) id: number) {
     const data = await this.investmentPlansService.findOneAdmin(id);
@@ -104,7 +104,7 @@ export class InvestmentPlansController {
   @ApiCookieAuth('cookie')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Create category (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('categories.create')
   async create(@CurrentUser() actor: AuthenticatedUser, @Body() dto: CreateInvestmentPlanDto, @Req() req: Request) {
     const data = await this.investmentPlansService.create(actor, dto, {
@@ -118,7 +118,7 @@ export class InvestmentPlansController {
   @ApiCookieAuth('cookie')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Update category (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('categories.update')
   async update(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateInvestmentPlanDto, @Req() req: Request) {
     const data = await this.investmentPlansService.update(actor, id, dto, {
@@ -132,7 +132,7 @@ export class InvestmentPlansController {
   @ApiCookieAuth('cookie')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Publish or unpublish category (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('categories.update')
   async updateStatus(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePlanStatusDto, @Req() req: Request) {
     const data = await this.investmentPlansService.updateStatus(actor, id, dto.status, {
@@ -146,7 +146,7 @@ export class InvestmentPlansController {
   @ApiCookieAuth('cookie')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Archive category (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('categories.delete')
   async remove(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Req() req: Request) {
     const data = await this.investmentPlansService.remove(actor, id, {

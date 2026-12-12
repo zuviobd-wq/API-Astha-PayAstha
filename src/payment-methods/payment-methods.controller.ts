@@ -54,7 +54,10 @@ export class PaymentMethodsController {
     @Query('includeInactive') includeInactive?: string,
   ) {
     const showInactive =
-      user.roleName === RoleName.ADMIN && includeInactive === 'true';
+      (user.roleName === RoleName.ADMIN ||
+        (user.roleName === RoleName.EMPLOYEE &&
+          user.permissions.includes('payment_methods.view'))) &&
+      includeInactive === 'true';
     const data = await this.paymentMethodsService.findAll(showInactive);
     return {
       success: true,
@@ -66,7 +69,7 @@ export class PaymentMethodsController {
   @Post('admin/payment-methods')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Create payment method (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('payment_methods.create')
   async create(
     @CurrentUser() actor: AuthenticatedUser,
@@ -87,7 +90,7 @@ export class PaymentMethodsController {
   @Patch('admin/payment-methods/:id')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Update payment method (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('payment_methods.update')
   async update(
     @CurrentUser() actor: AuthenticatedUser,
@@ -109,7 +112,7 @@ export class PaymentMethodsController {
   @Delete('admin/payment-methods/:id')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Delete payment method (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('payment_methods.delete')
   async remove(
     @CurrentUser() actor: AuthenticatedUser,

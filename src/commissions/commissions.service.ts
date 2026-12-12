@@ -120,6 +120,14 @@ export class CommissionsService {
           }),
         );
 
+        const userRepo = manager.getRepository(User);
+        if (typeof userRepo?.createQueryBuilder === 'function') {
+          await userRepo
+            .createQueryBuilder('u')
+            .setLock('pessimistic_write')
+            .where('u.id = :id', { id: inv.agentId })
+            .getOne();
+        }
         const ledgerRepository = manager.getRepository(CommissionLedger);
         const latestLedger = await ledgerRepository
           .createQueryBuilder('cl')
@@ -159,26 +167,35 @@ export class CommissionsService {
     for (const agent of categoryAAgents) {
       const created = await this.dataSource.transaction(async (manager) => {
         const agentRepo = manager.getRepository(User);
-        await agentRepo.createQueryBuilder('agent')
+        const lockedAgent = await agentRepo.createQueryBuilder('agent')
           .setLock('pessimistic_write')
           .where('agent.id = :id', { id: agent.id })
           .getOne();
+        if (
+          !lockedAgent ||
+          lockedAgent.status !== UserStatus.ACTIVE ||
+          lockedAgent.agentCategory !== AgentCategory.A
+        ) {
+          return false;
+        }
 
         const commRepo = manager.getRepository(Commission);
         const existing = await commRepo.findOne({
-          where: { agentId: agent.id, commissionDate, commissionSource: 'SECURITY_DEPOSIT' },
+          where: { agentId: lockedAgent.id, commissionDate, commissionSource: 'SECURITY_DEPOSIT' },
         });
         if (existing) return false;
 
-        if (!agent.securityDepositApprovedAt) return false;
-        const deposit = toDecimal(agent.securityDepositAmount ?? 0);
-        const category = agent.agentCategoryId ? await manager.getRepository(InvestmentPlan).findOne({ where: { id: agent.agentCategoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } }) : null;
+        if (!lockedAgent.securityDepositApprovedAt) return false;
+        const deposit = toDecimal(lockedAgent.securityDepositAmount ?? 0);
+        const category = lockedAgent.agentCategoryId
+          ? await manager.getRepository(InvestmentPlan).findOne({ where: { id: lockedAgent.agentCategoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } })
+          : null;
         if (!category || category.categoryTier !== CategoryTier.A || deposit.lte(0)) return false;
 
         const rate = category.dailyCommissionRate;
         const commissionAmount = calculateDailyCommission(deposit, rate);
         const savedCommission = await commRepo.save(commRepo.create({
-          agentId: agent.id,
+          agentId: lockedAgent.id,
           investmentId: null,
           investment: null,
           investmentAmount: formatMoney(deposit),
@@ -192,13 +209,13 @@ export class CommissionsService {
         const ledgerRepository = manager.getRepository(CommissionLedger);
         const latestLedger = await ledgerRepository.createQueryBuilder('cl')
           .setLock('pessimistic_write')
-          .where('cl.agentId = :agentId', { agentId: agent.id })
+          .where('cl.agentId = :agentId', { agentId: lockedAgent.id })
           .andWhere('cl.commissionModel = :model', { model: CommissionModelType.FIXED })
           .orderBy('cl.id', 'DESC')
           .getOne();
         const nextBalance = toDecimal(latestLedger?.balanceAfter ?? 0).plus(toDecimal(commissionAmount));
         await ledgerRepository.save(ledgerRepository.create({
-          agentId: agent.id,
+          agentId: lockedAgent.id,
           commissionModel: CommissionModelType.FIXED,
           entryType: LedgerEntryType.COMMISSION_CREDIT,
           amount: commissionAmount,

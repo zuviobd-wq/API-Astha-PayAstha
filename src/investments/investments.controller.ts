@@ -48,6 +48,7 @@ export class InvestmentsController {
   @Post('investments')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Submit a manual payment investment request' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('investments.create')
   async create(
     @CurrentUser() actor: AuthenticatedUser,
@@ -70,6 +71,7 @@ export class InvestmentsController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, enum: InvestmentStatus })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('investments.view')
   async myInvestments(
     @CurrentUser() actor: AuthenticatedUser,
@@ -92,6 +94,7 @@ export class InvestmentsController {
   @Patch('investments/:id/cancel')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Cancel own pending investment request' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('investments.create')
   async cancel(
     @CurrentUser() actor: AuthenticatedUser,
@@ -115,7 +118,7 @@ export class InvestmentsController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, enum: InvestmentStatus })
   @ApiQuery({ name: 'search', required: false, type: String })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('investments.view')
   async listAdmin(
     @Query('page') page?: string,
@@ -139,7 +142,7 @@ export class InvestmentsController {
   @Patch('admin/investments/:id/approve')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Approve investment request (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('investments.approve')
   async approve(
     @CurrentUser() actor: AuthenticatedUser,
@@ -160,7 +163,7 @@ export class InvestmentsController {
   @Patch('admin/investments/:id/reject')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Reject investment request (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('investments.approve')
   async reject(
     @CurrentUser() actor: AuthenticatedUser,

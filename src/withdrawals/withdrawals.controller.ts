@@ -49,6 +49,7 @@ export class WithdrawalsController {
 
   @Get('withdrawals/window')
   @ApiOperation({ summary: 'Check if weekly Sunday withdrawal window is open' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('withdrawals.view')
   getWindowStatus() {
     return {
@@ -64,6 +65,7 @@ export class WithdrawalsController {
   @Post('withdrawals')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Submit weekly commission withdrawal (Sunday only)' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('withdrawals.create')
   async create(
     @CurrentUser() actor: AuthenticatedUser,
@@ -83,6 +85,7 @@ export class WithdrawalsController {
 
   @Get('withdrawals/my')
   @ApiOperation({ summary: 'List authenticated agent withdrawal history' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('withdrawals.view')
   async myWithdrawals(
     @CurrentUser() actor: AuthenticatedUser,
@@ -104,7 +107,7 @@ export class WithdrawalsController {
 
   @Get('admin/withdrawals')
   @ApiOperation({ summary: 'List all withdrawal requests (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('withdrawals.view')
   async listAdmin(
     @Query('page') page?: string,
@@ -126,7 +129,7 @@ export class WithdrawalsController {
   @Patch('admin/withdrawals/:id/approve')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Approve withdrawal request (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('withdrawals.approve')
   async approve(
     @CurrentUser() actor: AuthenticatedUser,
@@ -153,7 +156,7 @@ export class WithdrawalsController {
   @Patch('admin/withdrawals/:id/reject')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Reject withdrawal request and release balance (ADMIN only)' })
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('withdrawals.approve')
   async reject(
     @CurrentUser() actor: AuthenticatedUser,

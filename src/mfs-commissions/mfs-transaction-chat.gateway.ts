@@ -67,7 +67,8 @@ export class MfsTransactionChatGateway implements OnGatewayConnection {
       });
       client.data.user = await this.accessStrategy.validate(payload);
       if (
-        client.data.user.roleName === RoleName.ADMIN &&
+        (client.data.user.roleName === RoleName.ADMIN ||
+          client.data.user.roleName === RoleName.EMPLOYEE) &&
         client.data.user.permissions.includes('mfs_transactions.manage')
       ) {
         await client.join(this.adminCashOperationsRoom());
@@ -97,7 +98,8 @@ export class MfsTransactionChatGateway implements OnGatewayConnection {
     }
 
     const canJoin =
-      (actor.roleName === RoleName.ADMIN &&
+      ((actor.roleName === RoleName.ADMIN ||
+        actor.roleName === RoleName.EMPLOYEE) &&
         actor.permissions.includes('mfs_transactions.manage')) ||
       ([RoleName.AGENT, RoleName.STAR].includes(actor.roleName as RoleName) &&
         actor.permissions.includes('mfs_transactions.view'));

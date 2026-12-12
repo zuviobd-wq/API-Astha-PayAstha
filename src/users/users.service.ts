@@ -31,6 +31,7 @@ import type { UpdateUserDto } from './dto/update-user.dto.js';
 import { User } from './entities/user.entity.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
+import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
 
 export const ARGON2_OPTIONS = {
   type: argon2.argon2id as 0 | 1 | 2,
@@ -311,11 +312,27 @@ export class UsersService {
       .skip((page - 1) * limit)
       .take(limit);
 
-    // Non-admin users can only view EMPLOYEE accounts
+    // Non-admin users can only view EMPLOYEE (with employees.view) or AGENT/STAR (EMPLOYEE with users.view)
     if (actor.roleName !== RoleName.ADMIN) {
-      qb.andWhere('role.name = :employeeRole', {
-        employeeRole: RoleName.EMPLOYEE,
-      });
+      const actorPerms = new Set(actor.permissions);
+      const allowedRoles: RoleName[] = [];
+      if (actorPerms.has('employees.view')) {
+        allowedRoles.push(RoleName.EMPLOYEE);
+      }
+      if (actor.roleName === RoleName.EMPLOYEE && actorPerms.has('users.view')) {
+        allowedRoles.push(RoleName.AGENT, RoleName.STAR);
+      }
+      if (allowedRoles.length === 0) {
+        throw new ForbiddenException('You do not have permission to view users');
+      }
+      if (options?.role) {
+        if (!allowedRoles.includes(options.role)) {
+          throw new ForbiddenException('You are not authorized to view this user role');
+        }
+        qb.andWhere('role.name = :roleName', { roleName: options.role });
+      } else {
+        qb.andWhere('role.name IN (:...allowedRoles)', { allowedRoles });
+      }
     } else if (options?.role) {
       qb.andWhere('role.name = :roleName', { roleName: options.role });
     }
@@ -356,12 +373,17 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    if (
-      actor.roleName !== RoleName.ADMIN &&
-      user.role.name !== RoleName.EMPLOYEE &&
-      actor.id !== user.id
-    ) {
-      throw new ForbiddenException('You are not authorized to view this user');
+    if (actor.roleName !== RoleName.ADMIN && actor.id !== user.id) {
+      const actorPerms = new Set(actor.permissions);
+      const canViewEmployee =
+        user.role.name === RoleName.EMPLOYEE && actorPerms.has('employees.view');
+      const canViewAgent =
+        actor.roleName === RoleName.EMPLOYEE &&
+        [RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName) &&
+        actorPerms.has('users.view');
+      if (!canViewEmployee && !canViewAgent) {
+        throw new ForbiddenException('You are not authorized to view this user');
+      }
     }
 
     const permissions = await this.permissionsService.getEffectivePermissionKeys(
@@ -377,8 +399,12 @@ export class UsersService {
     id: number,
     side: NidDocumentSide,
   ) {
-    if (actor.roleName !== RoleName.ADMIN) {
-      throw new ForbiddenException('Only ADMIN can view NID images');
+    const canViewNid =
+      actor.roleName === RoleName.ADMIN ||
+      (actor.roleName === RoleName.EMPLOYEE &&
+        actor.permissions.includes('users.view'));
+    if (!canViewNid) {
+      throw new ForbiddenException('You are not authorized to view NID images');
     }
 
     const user = await this.userRepo.findOne({
@@ -449,12 +475,19 @@ export class UsersService {
     }
 
     if (actor.roleName !== RoleName.ADMIN) {
-      if (user.role.name !== RoleName.EMPLOYEE) {
+      const actorPerms = new Set(actor.permissions);
+      const canUpdateEmployee =
+        user.role.name === RoleName.EMPLOYEE && actorPerms.has('employees.update');
+      const canUpdateAgent =
+        actor.roleName === RoleName.EMPLOYEE &&
+        [RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName) &&
+        actorPerms.has('users.update');
+      if (!canUpdateEmployee && !canUpdateAgent) {
         throw new ForbiddenException(
           'You are not authorized to update this user',
         );
       }
-      if (dto.role && dto.role !== RoleName.EMPLOYEE) {
+      if (dto.role && dto.role !== user.role.name) {
         throw new ForbiddenException('Only ADMIN can change user roles');
       }
     }
@@ -529,6 +562,17 @@ export class UsersService {
       const nextTier = dto.agentCategory ?? user.agentCategory;
       if (!category || String(category.categoryTier) !== nextTier) throw new BadRequestException('Select an active service category that matches the agent tier');
       if (user.agentCategoryId !== category.id) {
+        const balance = await this.dataSource.getRepository(AgentBalance).findOne({
+          where: { agentId: user.id },
+        });
+        if (
+          balance &&
+          (Number(balance.balance) > 0 || Number(balance.reservedBalance) > 0)
+        ) {
+          throw new ConflictException(
+            'Cannot change agent category while agent has a non-zero or reserved balance. Settle or return the balance first.',
+          );
+        }
         user.agentCategoryId = category.id;
         user.securityDepositAmount = null;
         user.securityDepositApprovedAt = null;
@@ -543,12 +587,36 @@ export class UsersService {
       if (!newRole) {
         throw new BadRequestException(`Role "${dto.role}" not found`);
       }
+      const wasAgentRole = [RoleName.AGENT, RoleName.STAR].includes(
+        user.role.name as RoleName,
+      );
+      const willBeAgentRole = [RoleName.AGENT, RoleName.STAR].includes(
+        newRole.name as RoleName,
+      );
+      if (wasAgentRole && !willBeAgentRole) {
+        const balance = await this.dataSource.getRepository(AgentBalance).findOne({
+          where: { agentId: user.id },
+        });
+        if (
+          balance &&
+          (Number(balance.balance) > 0 || Number(balance.reservedBalance) > 0)
+        ) {
+          throw new ConflictException(
+            'Cannot demote agent while agent has a non-zero or reserved balance. Settle or return the balance first.',
+          );
+        }
+      }
       user.roleId = newRole.id;
       user.role = newRole;
-      if (![RoleName.AGENT, RoleName.STAR].includes(newRole.name as RoleName)) {
+      if (!willBeAgentRole) {
         user.agentCategory = null;
-      } else if (!user.agentCategory) {
-        user.agentCategory = AgentCategory.B;
+        user.agentCategoryId = null;
+        user.securityDepositAmount = null;
+        user.securityDepositApprovedAt = null;
+      } else if (!user.agentCategory || !user.agentCategoryId) {
+        throw new BadRequestException(
+          'Select an active service category and agent category when assigning an agent role',
+        );
       }
     }
 
@@ -593,10 +661,19 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    if (actor.roleName !== RoleName.ADMIN && user.role.name !== RoleName.EMPLOYEE) {
-      throw new ForbiddenException(
-        'You are not authorized to change this user status',
-      );
+    if (actor.roleName !== RoleName.ADMIN) {
+      const actorPerms = new Set(actor.permissions);
+      const canUpdateEmployee =
+        user.role.name === RoleName.EMPLOYEE && actorPerms.has('employees.update');
+      const canUpdateAgent =
+        actor.roleName === RoleName.EMPLOYEE &&
+        [RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName) &&
+        actorPerms.has('users.update');
+      if (!canUpdateEmployee && !canUpdateAgent) {
+        throw new ForbiddenException(
+          'You are not authorized to change this user status',
+        );
+      }
     }
 
     if (actor.id === user.id && status !== UserStatus.ACTIVE) {
@@ -649,10 +726,19 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    if (actor.roleName !== RoleName.ADMIN && user.role.name !== RoleName.EMPLOYEE) {
-      throw new ForbiddenException(
-        'You are not authorized to delete this user',
-      );
+    if (actor.roleName !== RoleName.ADMIN) {
+      const actorPerms = new Set(actor.permissions);
+      const canDeleteEmployee =
+        user.role.name === RoleName.EMPLOYEE && actorPerms.has('employees.delete');
+      const canDeleteAgent =
+        actor.roleName === RoleName.EMPLOYEE &&
+        [RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName) &&
+        actorPerms.has('users.delete');
+      if (!canDeleteEmployee && !canDeleteAgent) {
+        throw new ForbiddenException(
+          'You are not authorized to delete this user',
+        );
+      }
     }
 
     if (actor.id === user.id) {

@@ -41,7 +41,7 @@ export class DashboardController {
 
   @Get('admin-overview')
   @UseGuards(RolesGuard, PermissionsGuard)
-  @Roles(RoleName.ADMIN)
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('dashboard.view')
   @ApiOperation({ summary: 'Get aggregated admin overview across platform modules' })
   async getAdminOverview() {
