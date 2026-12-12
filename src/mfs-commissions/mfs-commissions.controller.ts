@@ -88,7 +88,7 @@ export class MfsCommissionsController {
     summary: 'Get agent MFS transaction commission summary & daily limit',
   })
   async getMySummary(@CurrentUser() user: AuthenticatedUser) {
-    const data = await this.mfsService.getAgentDashboardSummary(user.id);
+    const data = await this.mfsService.getAgentDashboardSummaryByEmail(user.email);
     return { success: true, message: 'MFS commission summary loaded', data };
   }
 
@@ -327,8 +327,9 @@ export class MfsCommissionsController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
+    const agentId = await this.mfsService.getAgentIdByEmail(user.email);
     const data = await this.mfsService.listTransactions({
-      agentId: user.id,
+      agentId,
       categoryId: categoryId ? Number(categoryId) : undefined,
       channelCode,
       transactionType,

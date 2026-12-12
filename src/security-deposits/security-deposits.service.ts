@@ -148,13 +148,6 @@ export class SecurityDepositsService {
     if (!amount.isFinite() || amount.lte(0) || amount.decimalPlaces() > 2 || amount.gt('999999999999.99')) {
       throw new BadRequestException('Enter a valid positive security deposit amount');
     }
-    const fixedDepositAmount = new Decimal(category.securityDepositAmount ?? 0);
-    if (fixedDepositAmount.lte(0)) {
-      throw new BadRequestException('This category does not have a fixed security deposit configured');
-    }
-    if (!amount.eq(fixedDepositAmount)) {
-      throw new BadRequestException(`Security deposit must be exactly ৳${fixedDepositAmount.toFixed(2)}`);
-    }
     const method = await this.paymentMethods.findOne({ where: { id: dto.paymentMethodId, status: PlanStatus.ACTIVE, deletedAt: IsNull() } });
     if (!method) throw new BadRequestException('Select an active company payment method');
     try {

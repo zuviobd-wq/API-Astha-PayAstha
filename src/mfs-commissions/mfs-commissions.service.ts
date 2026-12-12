@@ -2590,6 +2590,21 @@ export class MfsCommissionsService {
     };
   }
 
+  async getAgentIdByEmail(email: string) {
+    const agent = await this.dataSource.getRepository(User)
+      .createQueryBuilder('agent')
+      .where('LOWER(agent.email) = LOWER(:email)', { email: email.trim() })
+      .andWhere('agent.deletedAt IS NULL')
+      .getOne();
+    if (!agent) throw new NotFoundException('Agent account not found');
+    return agent.id;
+  }
+
+  async getAgentDashboardSummaryByEmail(email: string, now: Date = new Date()) {
+    const agentId = await this.getAgentIdByEmail(email);
+    return this.getAgentDashboardSummary(agentId, now);
+  }
+
   async getAdminDashboardSummary() {
     const totals = await this.txRepo.createQueryBuilder('tx')
       .select('COUNT(tx.id)', 'transactionCount')
