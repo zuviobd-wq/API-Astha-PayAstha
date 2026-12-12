@@ -73,8 +73,8 @@ export class InvestmentPlansService {
   }
 
   private validateSecurityDepositAmount(amount: number) {
-    if (!Number.isFinite(amount) || amount < 0) {
-      throw new BadRequestException('Security deposit amount must be zero or greater');
+    if (!Number.isFinite(amount) || amount < 0.01) {
+      throw new BadRequestException('Security deposit amount must be at least ৳0.01');
     }
   }
 

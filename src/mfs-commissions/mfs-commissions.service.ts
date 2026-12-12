@@ -492,13 +492,6 @@ export class MfsCommissionsService {
         if (!category) throw new BadRequestException('Selected category is not published');
         this.assertAgentCategory(agent, category);
         const amount = toDecimal(dto.amount);
-        if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
-          throw new BadRequestException(`Amount must be between ৳${formatMoney(category.minAmount)} and ৳${formatMoney(category.maxAmount)}`);
-        }
-        const depositLimit = toDecimal(agent.securityDepositAmount ?? 0);
-        if (!agent.securityDepositApprovedAt || depositLimit.lte(0)) {
-          throw new BadRequestException('Agent must have an approved security deposit before cash-out.');
-        }
 
         const balance = await this.lockAgentBalance(manager, agentId);
         const pendingCashOuts = await this.getPendingAdminCashOperationAmount(
@@ -514,17 +507,6 @@ export class MfsCommissionsService {
         if (amount.gt(cashOutCapacity)) {
           throw new BadRequestException(
             `Insufficient available balance. Available: ৳${formatMoney(cashOutCapacity)}`,
-          );
-        }
-        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
-          manager,
-          agentId,
-          MfsTransactionType.CASH_OUT,
-          now,
-        );
-        if (dailyRemaining !== null && amount.gt(dailyRemaining)) {
-          throw new BadRequestException(
-            `Cash-out exceeds daily remaining limit of ৳${formatMoney(dailyRemaining)}.`,
           );
         }
         const commissionRate = agent.agentCategory === AgentCategory.B ? category.cashOutRate : '0.00';
@@ -622,13 +604,6 @@ export class MfsCommissionsService {
         if (!category) throw new BadRequestException('Selected category is not published');
         this.assertAgentCategory(agent, category);
         const amount = toDecimal(dto.amount);
-        if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
-          throw new BadRequestException(`Amount must be between ৳${formatMoney(category.minAmount)} and ৳${formatMoney(category.maxAmount)}`);
-        }
-        const depositLimit = toDecimal(agent.securityDepositAmount ?? 0);
-        if (!agent.securityDepositApprovedAt || depositLimit.lte(0)) {
-          throw new BadRequestException('Agent must have an approved security deposit before cash-in.');
-        }
 
         const commissionRate = agent.agentCategory === AgentCategory.B ? category.cashInRate : '0.00';
         const commissionAmount = agent.agentCategory === AgentCategory.B
@@ -670,34 +645,7 @@ export class MfsCommissionsService {
           idempotencyKey,
         }));
 
-        const balance = await this.lockAgentBalance(manager, agentId);
-        const pendingCashIns = await this.getPendingCashInAmount(
-          manager,
-          agentId,
-          now,
-          tx.id,
-        );
-        const cashInCapacity = Decimal.max(
-          0,
-          depositLimit.minus(toDecimal(balance.balance)).minus(pendingCashIns),
-        );
-        if (amount.gt(cashInCapacity)) {
-          throw new BadRequestException(
-            `Cash-in exceeds the available security-deposit limit. Maximum cash-in: ৳${formatMoney(cashInCapacity)}`,
-          );
-        }
-        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
-          manager,
-          agentId,
-          MfsTransactionType.CASH_IN,
-          now,
-          tx.id,
-        );
-        if (dailyRemaining !== null && amount.gt(dailyRemaining)) {
-          throw new BadRequestException(
-            `Cash-in exceeds daily remaining limit of ৳${formatMoney(dailyRemaining)}.`,
-          );
-        }
+        await this.lockAgentBalance(manager, agentId);
         await this.applyBalanceChange(manager, tx, 'ADMIN_CASH_IN', amount, new Decimal(0), `Admin cash-in ${tx.transactionCode}`);
         if (agent.agentCategory === AgentCategory.B) await this.creditTransactionCommission(manager, tx);
         await this.createAgentNotification(
@@ -1221,25 +1169,11 @@ export class MfsCommissionsService {
     const account = await manager.getRepository(AgentBalance).findOne({ where: { agentId } });
     // Approved security deposits are already credited to AgentBalance.balance. Do not add them again.
     const availableBalance = toDecimal(account?.balance ?? 0);
-    const pendingCashIns = await this.getPendingCashInAmount(manager, agentId, now);
     const pendingCashOuts = await this.getPendingAdminCashOperationAmount(
       manager, agentId, MfsTransactionType.CASH_OUT, now,
     );
-    const [cashInDailyRemaining, cashOutDailyRemaining] = await Promise.all([
-      this.getAdminCashOperationDailyRemaining(manager, agentId, MfsTransactionType.CASH_IN, now),
-      this.getAdminCashOperationDailyRemaining(manager, agentId, MfsTransactionType.CASH_OUT, now),
-    ]);
-
-    const depositLimit = toDecimal(user.securityDepositAmount ?? 0);
-    const hasApprovedDeposit = Boolean(user.securityDepositApprovedAt) && depositLimit.gt(0);
-    let maximumCashIn = hasApprovedDeposit
-      ? Decimal.max(0, depositLimit.minus(availableBalance).minus(pendingCashIns))
-      : new Decimal(0);
+    const maximumCashIn = new Decimal('999999999999.99');
     let maximumCashOut = Decimal.max(0, availableBalance.minus(pendingCashOuts));
-    maximumCashIn = Decimal.min(maximumCashIn, toDecimal(category.maxAmount));
-    maximumCashOut = Decimal.min(maximumCashOut, toDecimal(category.maxAmount));
-    if (cashInDailyRemaining !== null) maximumCashIn = Decimal.min(maximumCashIn, cashInDailyRemaining);
-    if (cashOutDailyRemaining !== null) maximumCashOut = Decimal.min(maximumCashOut, cashOutDailyRemaining);
 
     return {
       agent: {
@@ -1259,8 +1193,8 @@ export class MfsCommissionsService {
       availableBalance: formatMoney(availableBalance),
       maximumCashInAmount: formatMoney(maximumCashIn),
       maximumCashOutAmount: formatMoney(maximumCashOut),
-      dailyCashInRemaining: cashInDailyRemaining === null ? null : formatMoney(cashInDailyRemaining),
-      dailyCashOutRemaining: cashOutDailyRemaining === null ? null : formatMoney(cashOutDailyRemaining),
+      dailyCashInRemaining: null,
+      dailyCashOutRemaining: null,
     };
   }
 
@@ -1328,28 +1262,16 @@ export class MfsCommissionsService {
         }
 
         const amount = toDecimal(dto.amount);
-        if (amount.lt(toDecimal(category.minAmount)) || amount.gt(toDecimal(category.maxAmount))) {
-          throw new BadRequestException(
-            `Amount must be between ৳${formatMoney(category.minAmount)} and ৳${formatMoney(category.maxAmount)}`,
-          );
-        }
         const balance = await this.lockAgentBalance(manager, agentId);
-        const pendingAmount = dto.transactionType === MfsTransactionType.CASH_IN
-          ? await this.getPendingCashInAmount(manager, agentId, now)
-          : await this.getPendingAdminCashOperationAmount(manager, agentId, dto.transactionType, now);
-        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
+        const pendingAmount = await this.getPendingAdminCashOperationAmount(
           manager, agentId, dto.transactionType, now,
         );
-        let maximum = dto.transactionType === MfsTransactionType.CASH_IN
-          ? new Decimal(agent.securityDepositApprovedAt ? agent.securityDepositAmount ?? 0 : 0)
-              .minus(toDecimal(balance.balance))
-              .minus(pendingAmount)
-          : toDecimal(balance.balance).minus(pendingAmount);
-        maximum = Decimal.max(0, Decimal.min(maximum, toDecimal(category.maxAmount)));
-        if (dailyRemaining !== null) maximum = Decimal.min(maximum, dailyRemaining);
+        const maximum = dto.transactionType === MfsTransactionType.CASH_OUT
+          ? Decimal.max(0, toDecimal(balance.balance).minus(pendingAmount))
+          : new Decimal('999999999999.99');
         if (amount.gt(maximum)) {
           throw new BadRequestException(
-            `Amount exceeds the current maximum ${dto.transactionType === MfsTransactionType.CASH_IN ? 'cash-in' : 'cash-out'} of ৳${formatMoney(maximum)}. Refresh limits and try again.`,
+            `Amount exceeds the current ${dto.transactionType === MfsTransactionType.CASH_IN ? 'cash-in' : 'cash-out'} limit of ৳${formatMoney(maximum)}.`,
           );
         }
 
@@ -2083,19 +2005,13 @@ export class MfsCommissionsService {
         }
         this.assertAgentCategory(agent, category);
         const balance = await this.lockAgentBalance(manager, tx.agentId);
-        const pending = tx.transactionType === MfsTransactionType.CASH_IN
-          ? await this.getPendingCashInAmount(manager, tx.agentId, now, tx.id)
-          : await this.getPendingAdminCashOperationAmount(manager, tx.agentId, tx.transactionType, now, tx.id);
-        const dailyRemaining = await this.getAdminCashOperationDailyRemaining(
-          manager, tx.agentId, tx.transactionType, now, tx.id,
-        );
+        const pending = tx.transactionType === MfsTransactionType.CASH_OUT
+          ? await this.getPendingAdminCashOperationAmount(manager, tx.agentId, tx.transactionType, now, tx.id)
+          : new Decimal(0);
         let currentMaximum = tx.transactionType === MfsTransactionType.CASH_IN
-          ? new Decimal(agent.securityDepositApprovedAt ? agent.securityDepositAmount ?? 0 : 0)
-              .minus(toDecimal(balance.balance))
-              .minus(pending)
+          ? new Decimal('999999999999.99')
           : toDecimal(balance.balance).minus(pending);
-        currentMaximum = Decimal.max(0, Decimal.min(currentMaximum, toDecimal(category.maxAmount)));
-        if (dailyRemaining !== null) currentMaximum = Decimal.min(currentMaximum, dailyRemaining);
+        currentMaximum = Decimal.max(0, currentMaximum);
         if (toDecimal(tx.amount).gt(currentMaximum)) {
           throw new ConflictException(
             `Agent limits changed. The request can no longer be approved; current maximum is ৳${formatMoney(currentMaximum)}.`,

@@ -91,10 +91,10 @@ export class CreateInvestmentPlanDto {
   @Min(0.01)
   maxAmount: number;
 
-  @ApiProperty({ example: 10000, description: 'Suggested security deposit amount shown to agents; agents can submit any positive amount' })
+  @ApiProperty({ example: 30000, description: 'Fixed security deposit amount agents must submit for this category' })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
+  @Min(0.01)
   securityDepositAmount: number;
 
   @ApiPropertyOptional({ example: 0, default: 0 })
@@ -117,7 +117,7 @@ export class CreateInvestmentPlanDto {
 
 export class UpdateInvestmentPlanDto {
   @ApiPropertyOptional()
-  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0)
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01)
   securityDepositAmount?: number;
   @ApiPropertyOptional()
   @IsOptional()
