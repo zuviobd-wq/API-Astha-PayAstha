@@ -74,7 +74,6 @@ export class WithdrawalsController {
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Submit weekly commission withdrawal (Sunday only)' })
   @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('withdrawals.create')
   async create(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() dto: CreateWithdrawalDto,
@@ -94,7 +93,6 @@ export class WithdrawalsController {
   @Get('withdrawals/my')
   @ApiOperation({ summary: 'List authenticated agent withdrawal history' })
   @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('withdrawals.view')
   async myWithdrawals(
     @CurrentUser() actor: AuthenticatedUser,
     @Query('page') page?: string,
