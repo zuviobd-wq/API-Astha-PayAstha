@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -42,26 +43,31 @@ return { count, redis.call('PTTL', KEYS[1]), isBlocked, blockTtl }
 export class RedisThrottlerStorage
   implements ThrottlerStorage, OnModuleDestroy
 {
+  private readonly logger = new Logger(RedisThrottlerStorage.name);
   private readonly redis: Redis | null;
-  private readonly fallback: ThrottlerStorageService | null;
+  private readonly fallback: ThrottlerStorageService;
+  private readonly redisRequired: boolean;
+  private loggedFallbackWarning = false;
 
   constructor(config: ConfigService) {
-    const redisUrl = config.get<string>('REDIS_URL');
+    this.fallback = new ThrottlerStorageService();
+    this.redisRequired = config.get<string>('REDIS_REQUIRED') === 'true';
+    const redisUrl = config.get<string>('REDIS_URL')?.trim();
     if (!redisUrl) {
-      if (config.get<string>('NODE_ENV') === 'production') {
-        throw new Error('REDIS_URL is required in production');
+      if (this.redisRequired) {
+        throw new Error('REDIS_URL is required when REDIS_REQUIRED=true');
       }
+      this.logger.warn('REDIS_URL is unset; using in-memory rate-limit storage');
       this.redis = null;
-      this.fallback = new ThrottlerStorageService();
       return;
     }
 
     this.redis = new Redis(redisUrl, {
       lazyConnect: true,
+      connectTimeout: 3000,
       maxRetriesPerRequest: 1,
-      retryStrategy: (attempt) => Math.min(attempt * 200, 5000),
+      retryStrategy: (attempt) => (attempt > 3 ? null : Math.min(attempt * 200, 1500)),
     });
-    this.fallback = null;
     this.redis.on('error', () => undefined);
   }
 
@@ -73,7 +79,7 @@ export class RedisThrottlerStorage
     throttlerName: string,
   ) {
     if (!this.redis) {
-      return this.fallback!.increment(key, ttl, limit, blockDuration, throttlerName);
+      return this.fallback.increment(key, ttl, limit, blockDuration, throttlerName);
     }
 
     try {
@@ -95,15 +101,22 @@ export class RedisThrottlerStorage
         isBlocked: Number(blocked) === 1,
         timeToBlockExpire: Math.max(0, Math.ceil(Number(blockTtl) / 1000)),
       };
-    } catch {
-      // Failing closed prevents each API instance from silently receiving its
-      // own weaker rate limit when the shared store is unavailable.
-      throw new ServiceUnavailableException('Request protection is temporarily unavailable');
+    } catch (error) {
+      if (this.redisRequired) {
+        throw new ServiceUnavailableException('Request protection is temporarily unavailable');
+      }
+      if (!this.loggedFallbackWarning) {
+        this.loggedFallbackWarning = true;
+        this.logger.warn(
+          `Redis throttler unavailable (${error instanceof Error ? error.message : 'connection failed'}); falling back to in-memory rate-limit storage`,
+        );
+      }
+      return this.fallback.increment(key, ttl, limit, blockDuration, throttlerName);
     }
   }
 
   async onModuleDestroy(): Promise<void> {
-    this.fallback?.onApplicationShutdown();
+    this.fallback.onApplicationShutdown();
     if (this.redis && this.redis.status !== 'end') {
       try {
         await this.redis.quit();
