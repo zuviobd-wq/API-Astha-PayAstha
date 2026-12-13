@@ -3,10 +3,12 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { PermissionAction } from '../common/enums/permission-action.enum.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { RedisCacheService } from '../redis/redis-cache.service.js';
@@ -24,7 +26,7 @@ export interface RequestMeta {
 }
 
 @Injectable()
-export class PermissionsService {
+export class PermissionsService implements OnModuleInit {
   constructor(
     @InjectRepository(Permission)
     private readonly permissionRepo: Repository<Permission>,
@@ -41,6 +43,71 @@ export class PermissionsService {
     private readonly redisCache: RedisCacheService,
   ) {}
 
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.ensureCatalogPermissionsExist();
+    } catch {
+      // Do not block startup if DB is temporarily unreachable during boot
+    }
+  }
+
+  async ensureCatalogPermissionsExist(requestedKeys?: string[]): Promise<void> {
+    const catalogKeys = new Set<string>(
+      PAGE_ACCESS_DEFINITIONS.flatMap((def) => def.permissionKeys),
+    );
+    const targetKeys = requestedKeys
+      ? requestedKeys.filter((key) => catalogKeys.has(key))
+      : Array.from(catalogKeys);
+    if (targetKeys.length === 0) return;
+
+    const existing = await this.permissionRepo.find({
+      where: { permissionKey: In(targetKeys) },
+      select: ['permissionKey'],
+    });
+    const existingSet = new Set(existing.map((p) => p.permissionKey));
+    const missing = targetKeys.filter((key) => !existingSet.has(key));
+    if (missing.length === 0) return;
+
+    const rows = missing.map((permissionKey) => {
+      const parts = permissionKey.split('.');
+      const modulePart = parts[0] || 'system';
+      const rawAction = (parts[parts.length - 1] || 'VIEW').toUpperCase();
+      const actionMap: Record<string, PermissionAction> = {
+        VIEW: PermissionAction.VIEW,
+        CREATE: PermissionAction.CREATE,
+        UPDATE: PermissionAction.UPDATE,
+        DELETE: PermissionAction.DELETE,
+        APPROVE: PermissionAction.APPROVE,
+        EXPORT: PermissionAction.EXPORT,
+        MANAGE: PermissionAction.MANAGE,
+        VERIFY: PermissionAction.APPROVE,
+        ASSIGN: PermissionAction.MANAGE,
+      };
+      const action = actionMap[rawAction] ?? PermissionAction.MANAGE;
+      const def = PAGE_ACCESS_DEFINITIONS.find((d) =>
+        d.permissionKeys.includes(permissionKey),
+      );
+      return {
+        name: def ? `${def.label} — ${permissionKey}` : permissionKey,
+        permissionKey,
+        module: modulePart,
+        pageName: def?.label ?? modulePart,
+        action,
+        description: def
+          ? `${def.label} (${permissionKey})`
+          : `Access permission ${permissionKey}`,
+      };
+    });
+
+    await this.permissionRepo
+      .createQueryBuilder()
+      .insert()
+      .into(Permission)
+      .values(rows)
+      .orIgnore()
+      .execute();
+  }
+
   private userPermissionsCacheKey(userId: number): string {
     return `perm:v2:user:${userId}`;
   }
@@ -56,6 +123,7 @@ export class PermissionsService {
   }
 
   async listPageAccessCatalog() {
+    await this.ensureCatalogPermissionsExist();
     const allPermissions = await this.listAll();
     const byKey = new Map(
       allPermissions.map((perm) => [perm.permissionKey, perm]),
@@ -262,6 +330,7 @@ export class PermissionsService {
     }
 
     const uniqueKeys = Array.from(new Set(items.map((i) => i.permissionKey)));
+    await this.ensureCatalogPermissionsExist(uniqueKeys);
 
     const foundPermissions =
       uniqueKeys.length > 0

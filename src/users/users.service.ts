@@ -389,6 +389,7 @@ export class UsersService {
     const uniqueKeys = Array.from(
       new Set(requestedPermissions.map((p) => p.permissionKey)),
     );
+    await this.permissionsService.ensureCatalogPermissionsExist(uniqueKeys);
     const foundPermissions =
       uniqueKeys.length > 0
         ? await this.permissionRepo.find({
