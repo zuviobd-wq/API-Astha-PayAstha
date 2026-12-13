@@ -351,9 +351,17 @@ export class UsersService {
       }
     }
 
-    const targetRole = await this.roleRepo.findOne({
+    let targetRole = await this.roleRepo.findOne({
       where: { name: dto.role },
     });
+    if (!targetRole && Object.values(RoleName).includes(dto.role)) {
+      targetRole = await this.roleRepo.save(
+        this.roleRepo.create({
+          name: dto.role,
+          description: `${dto.role} system role`,
+        }),
+      );
+    }
     if (!targetRole) {
       throw new BadRequestException(`Role "${dto.role}" does not exist`);
     }
@@ -377,12 +385,6 @@ export class UsersService {
     }
 
     const storedNidDocuments = parseNidDocuments(nidDocuments);
-    if (
-      Object.keys(storedNidDocuments).length > 0 &&
-      ![RoleName.AGENT, RoleName.STAR].includes(targetRole.name as RoleName)
-    ) {
-      throw new BadRequestException('NID images can only be uploaded for agents');
-    }
 
     const uniqueKeys = Array.from(
       new Set(requestedPermissions.map((p) => p.permissionKey)),
@@ -695,12 +697,6 @@ export class UsersService {
     }
 
     const storedNidDocuments = parseNidDocuments(nidDocuments);
-    if (
-      Object.keys(storedNidDocuments).length > 0 &&
-      ![RoleName.AGENT, RoleName.STAR].includes(user.role.name as RoleName)
-    ) {
-      throw new BadRequestException('NID images can only be uploaded for agents');
-    }
     Object.assign(user, storedNidDocuments);
 
     const oldValues: Record<string, unknown> = {
