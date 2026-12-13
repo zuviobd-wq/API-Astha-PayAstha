@@ -3,12 +3,13 @@ import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
   MessageBody,
+  OnGatewayInit,
   OnGatewayConnection,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import type { Server, Socket } from 'socket.io';
+import type { Namespace, Socket } from 'socket.io';
 import { JwtAccessStrategy } from '../auth/strategies/jwt-access.strategy.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import type {
@@ -16,10 +17,11 @@ import type {
   JwtAccessPayload,
 } from '../common/interfaces/authenticated-user.interface.js';
 import { getJwtSecret } from '../common/utils/jwt-secret.util.js';
+import { getAllowedCorsOrigins } from '../common/utils/cors-origins.util.js';
 import { MfsCommissionsService } from './mfs-commissions.service.js';
 
 type ChatSocket = Socket & {
-  data: { user?: AuthenticatedUser };
+  data: { user?: AuthenticatedUser; authPayload?: JwtAccessPayload };
 };
 
 type TransactionMessageNotice = {
@@ -38,9 +40,12 @@ type CashOperationNotice = {
   namespace: '/transaction-chat',
   cors: { origin: true, credentials: true },
 })
-export class MfsTransactionChatGateway implements OnGatewayConnection {
+export class MfsTransactionChatGateway
+  implements OnGatewayInit, OnGatewayConnection
+{
   @WebSocketServer()
-  private server!: Server;
+  private server!: Namespace;
+  private authorizationSweep?: NodeJS.Timeout;
 
   constructor(
     private readonly jwtService: JwtService,
@@ -48,6 +53,14 @@ export class MfsTransactionChatGateway implements OnGatewayConnection {
     private readonly accessStrategy: JwtAccessStrategy,
     private readonly mfsService: MfsCommissionsService,
   ) {}
+
+  afterInit(server: Namespace) {
+    this.server = server;
+    this.authorizationSweep = setInterval(() => {
+      void this.revalidateConnectedClients();
+    }, 60_000);
+    this.authorizationSweep.unref();
+  }
 
   async handleConnection(client: ChatSocket) {
     try {
@@ -67,6 +80,7 @@ export class MfsTransactionChatGateway implements OnGatewayConnection {
         secret: getJwtSecret(this.configService, 'JWT_ACCESS_SECRET'),
         algorithms: ['HS256'],
       });
+      client.data.authPayload = payload;
       client.data.user = await this.accessStrategy.validate(payload);
       if (
         (client.data.user.roleName === RoleName.ADMIN ||
@@ -153,6 +167,52 @@ export class MfsTransactionChatGateway implements OnGatewayConnection {
       .emit('cash-operation:decision', request);
   }
 
+  onModuleDestroy() {
+    if (this.authorizationSweep) {
+      clearInterval(this.authorizationSweep);
+      this.authorizationSweep = undefined;
+    }
+  }
+
+  private async revalidateConnectedClients() {
+    const clients = this.server?.sockets?.values();
+    if (!clients) return;
+
+    await Promise.allSettled(
+      Array.from(clients, async (socket) => {
+        const chatSocket = socket as ChatSocket;
+        if (!chatSocket.data.authPayload) {
+          chatSocket.disconnect(true);
+          return;
+        }
+        try {
+          const refreshedUser = await this.accessStrategy.validate(
+            chatSocket.data.authPayload,
+          );
+          const previousUser = chatSocket.data.user as AuthenticatedUser | undefined;
+          const previousPermissions = previousUser?.permissions ?? [];
+          const permissionsChanged =
+            previousPermissions.length !== refreshedUser.permissions.length ||
+            previousPermissions.some(
+              (permission: string) => !refreshedUser.permissions.includes(permission),
+            );
+          if (
+            !previousUser ||
+            previousUser.roleId !== refreshedUser.roleId ||
+            previousUser.roleName !== refreshedUser.roleName ||
+            permissionsChanged
+          ) {
+            chatSocket.disconnect(true);
+            return;
+          }
+          chatSocket.data.user = refreshedUser;
+        } catch {
+          chatSocket.disconnect(true);
+        }
+      }),
+    );
+  }
+
   private roomName(transactionId: number) {
     return `transaction:${transactionId}`;
   }
@@ -177,22 +237,6 @@ export class MfsTransactionChatGateway implements OnGatewayConnection {
 
   private isAllowedOrigin(origin: string | undefined) {
     if (!origin) return false;
-    const configuredOrigins = this.configService
-      .get<string>(
-        'CORS_ORIGINS',
-        'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001',
-      )
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean);
-    const allowedOrigins = new Set([
-      ...configuredOrigins,
-      'https://sky-payment-company.vercel.app',
-      'http://localhost:3000',
-      'http://127.0.0.1:3000',
-      'http://localhost:3001',
-      'http://127.0.0.1:3001',
-    ]);
-    return allowedOrigins.has(origin);
+    return getAllowedCorsOrigins(this.configService).has(origin);
   }
 }

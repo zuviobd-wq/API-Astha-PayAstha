@@ -6,6 +6,31 @@ import { UserStatus } from '../common/enums/user-status.enum.js';
 import { CommissionsService } from './commissions.service.js';
 
 describe('Category A security-deposit daily commissions', () => {
+  it('runs the scheduled commission job on only one database-locked instance', async () => {
+    const lockQuery = vi.fn()
+      .mockResolvedValueOnce([{ locked: false }])
+      .mockResolvedValueOnce([{ locked: true }])
+      .mockResolvedValueOnce([]);
+    const release = vi.fn();
+    const dataSource = {
+      createQueryRunner: () => ({ connect: vi.fn(), query: lockQuery, release }),
+    };
+    const service = new CommissionsService(
+      {} as never, {} as never, {} as never, {} as never,
+      {} as never, {} as never, dataSource as never, { record: vi.fn() } as never,
+    );
+    const generate = vi.spyOn(service, 'generateDailyCommissions')
+      .mockResolvedValue({ generated: 0, skipped: 0 });
+
+    await service.handleDailyCommissionCron();
+    expect(generate).not.toHaveBeenCalled();
+    await service.handleDailyCommissionCron();
+    expect(generate).toHaveBeenCalledOnce();
+    expect(lockQuery).toHaveBeenNthCalledWith(1, 'SELECT pg_try_advisory_lock($1, $2) AS locked', [1700000003, 1]);
+    expect(lockQuery).toHaveBeenNthCalledWith(3, 'SELECT pg_advisory_unlock($1, $2)', [1700000003, 1]);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
   it('credits the current balance once per date and snapshots future rate changes', async () => {
     const agent = { id: 7, agentCategory: AgentCategory.A, agentCategoryId: 4, securityDepositAmount: '25000.00', securityDepositApprovedAt: new Date('2026-12-08T00:00:00Z'), status: UserStatus.ACTIVE, role: { name: 'AGENT' } };
     const plan = { id: 4, categoryTier: CategoryTier.A, status: PlanStatus.ACTIVE, dailyCommissionRate: '1.00' };

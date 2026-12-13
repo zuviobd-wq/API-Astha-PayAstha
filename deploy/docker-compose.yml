@@ -1,0 +1,76 @@
+services:
+  api1:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file: ../.env.production
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      TRUST_PROXY: "1"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    mem_limit: ${API_MEMORY_LIMIT:-1g}
+    cpus: ${API_CPUS:-1.0}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    networks:
+      - backend
+
+  api2:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file: ../.env.production
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      TRUST_PROXY: "1"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    mem_limit: ${API_MEMORY_LIMIT:-1g}
+    cpus: ${API_CPUS:-1.0}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    networks:
+      - backend
+
+  nginx:
+    image: nginx:1.28-alpine
+    env_file: ../.env.production
+    environment:
+      NGINX_ENVSUBST_FILTER: "^(SERVER_NAME)$"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/live"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      api1:
+        condition: service_healthy
+      api2:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${TLS_CERT_DIR:-./certs}:/etc/nginx/certs:ro
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge

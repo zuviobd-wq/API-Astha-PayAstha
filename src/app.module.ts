@@ -28,6 +28,9 @@ import { SessionsModule } from './sessions/sessions.module.js';
 import { UsersModule } from './users/users.module.js';
 import { WithdrawalsModule } from './withdrawals/withdrawals.module.js';
 import { SecurityDepositsModule } from './security-deposits/security-deposits.module.js';
+import { HealthController } from './health/health.controller.js';
+import { RedisThrottlerStorage } from './throttling/redis-throttler-storage.js';
+import { AppThrottlingModule } from './throttling/throttling.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -38,12 +41,15 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       envFilePath: ['.env.local', '.env'],
     }),
     ScheduleModule.forRoot(),
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000,
-        limit: 100,
-      },
-    ]),
+    AppThrottlingModule,
+    ThrottlerModule.forRootAsync({
+      imports: [AppThrottlingModule],
+      inject: [RedisThrottlerStorage],
+      useFactory: (storage: RedisThrottlerStorage) => ({
+        throttlers: [{ ttl: 60000, limit: 100 }],
+        storage,
+      }),
+    }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -93,7 +99,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'api-sky',
     }),
   ],
-  controllers: [AppController],
+  controllers: [AppController, HealthController],
   providers: [
     AppService,
     {

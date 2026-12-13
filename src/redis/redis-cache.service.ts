@@ -19,6 +19,7 @@ export class RedisCacheService implements OnModuleDestroy {
   private readonly logger = new Logger(RedisCacheService.name);
   private readonly client: Redis | null = null;
   private readonly defaultTtlSeconds: number;
+  private readonly allowMemoryFallback: boolean;
   private readonly memoryCache = new Map<string, MemoryCacheEntry>();
   private hasLoggedError = false;
 
@@ -26,6 +27,8 @@ export class RedisCacheService implements OnModuleDestroy {
     this.defaultTtlSeconds = Number(
       this.configService.get<string>('REDIS_CACHE_TTL_SECONDS', '300'),
     );
+    this.allowMemoryFallback =
+      this.configService.get<string>('NODE_ENV') !== 'production';
     const redisUrl = this.configService.get<string>('REDIS_URL');
     const isTestEnv = this.configService.get<string>('NODE_ENV') === 'test';
 
@@ -33,7 +36,7 @@ export class RedisCacheService implements OnModuleDestroy {
       this.client = new Redis(redisUrl, {
         lazyConnect: true,
         maxRetriesPerRequest: 1,
-        retryStrategy: (times) => (times > 3 ? null : Math.min(times * 200, 1000)),
+        retryStrategy: (times) => Math.min(times * 200, 5000),
       });
 
       this.client.on('error', (err) => {
@@ -97,14 +100,14 @@ export class RedisCacheService implements OnModuleDestroy {
   async get<T>(key: string): Promise<T | null> {
     const redis = await this.ensureConnected();
     if (!redis) {
-      return this.getFromMemory<T>(key);
+      return this.allowMemoryFallback ? this.getFromMemory<T>(key) : null;
     }
     try {
       const raw = await redis.get(key);
       if (raw === null) return null;
       return JSON.parse(raw) as T;
     } catch {
-      return this.getFromMemory<T>(key);
+      return this.allowMemoryFallback ? this.getFromMemory<T>(key) : null;
     }
   }
 
@@ -122,7 +125,9 @@ export class RedisCacheService implements OnModuleDestroy {
 
     const redis = await this.ensureConnected();
     if (!redis) {
-      this.setInMemory(key, payload, ttlSeconds);
+      if (this.allowMemoryFallback) {
+        this.setInMemory(key, payload, ttlSeconds);
+      }
       return;
     }
     try {
@@ -132,7 +137,9 @@ export class RedisCacheService implements OnModuleDestroy {
         await redis.set(key, payload);
       }
     } catch {
-      this.setInMemory(key, payload, ttlSeconds);
+      if (this.allowMemoryFallback) {
+        this.setInMemory(key, payload, ttlSeconds);
+      }
     }
   }
 
@@ -146,6 +153,16 @@ export class RedisCacheService implements OnModuleDestroy {
     const fresh = await fetcher();
     await this.set(key, fresh, ttlSeconds);
     return fresh;
+  }
+
+  async isHealthy(): Promise<boolean> {
+    const redis = await this.ensureConnected();
+    if (!redis) return false;
+    try {
+      return (await redis.ping()) === 'PONG';
+    } catch {
+      return false;
+    }
   }
 
   async del(...keys: string[]): Promise<void> {

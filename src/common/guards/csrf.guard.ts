@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
+import { getAllowedCorsOrigins } from '../utils/cors-origins.util.js';
 import { timingSafeEqualHex } from '../utils/request-metadata.util.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -27,21 +28,10 @@ export class CsrfGuard implements CanActivate {
     }
 
     // Validate Origin/Referer against trusted CORS_ORIGINS if present
-    const allowedOriginsRaw = this.configService.get<string>('CORS_ORIGINS', '');
-    const allowedOrigins = allowedOriginsRaw
-      .split(',')
-      .map((o) => o.trim())
-      .filter(Boolean);
-    allowedOrigins.push(
-      'https://sky-payment-company.vercel.app',
-      'http://localhost:3000',
-      'http://127.0.0.1:3000',
-      'http://localhost:3001',
-      'http://127.0.0.1:3001',
-    );
+    const allowedOrigins = getAllowedCorsOrigins(this.configService);
 
     const origin = request.headers.origin;
-    if (origin && allowedOrigins.length > 0 && !allowedOrigins.includes(origin)) {
+    if (origin && !allowedOrigins.has(origin)) {
       throw new ForbiddenException('Untrusted request origin');
     }
 

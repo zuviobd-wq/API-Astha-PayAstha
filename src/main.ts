@@ -2,20 +2,24 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { IoAdapter } from '@nestjs/platform-socket.io';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { compressionMiddleware } from './common/middleware/compression.middleware.js';
+import { RedisIoAdapter } from './common/adapters/redis-io.adapter.js';
+import { getAllowedCorsOrigins } from './common/utils/cors-origins.util.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     instrument: ObserveInstrument,
   });
-  app.useWebSocketAdapter(new IoAdapter(app));
+  app.enableShutdownHooks(['SIGTERM', 'SIGINT']);
 
   const configService = app.get(ConfigService);
+  const websocketAdapter = new RedisIoAdapter(app, configService);
+  await websocketAdapter.connectToRedis();
+  app.useWebSocketAdapter(websocketAdapter);
 
   // Configure trusted reverse proxy hops (e.g. '1', 'loopback', or 'false')
   const trustProxy = configService.get<string>('TRUST_PROXY', 'false');
@@ -44,22 +48,7 @@ async function bootstrap() {
   app.use(cookieParser());
   app.use(compressionMiddleware);
 
-  const configuredCorsOrigins = configService
-    .get<string>(
-      'CORS_ORIGINS',
-      'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001',
-    )
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  const corsOrigins = new Set([
-    ...configuredCorsOrigins,
-    'https://sky-payment-company.vercel.app',
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-    'http://localhost:3001',
-    'http://127.0.0.1:3001',
-  ]);
+  const corsOrigins = getAllowedCorsOrigins(configService);
 
   app.enableCors({
     origin: (origin, callback) => {

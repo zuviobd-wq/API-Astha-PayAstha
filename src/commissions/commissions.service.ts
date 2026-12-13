@@ -104,10 +104,33 @@ export class CommissionsService {
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'Asia/Dhaka' })
   async handleDailyCommissionCron() {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-    const result = await this.generateDailyCommissions(today);
-    this.logger.log(
-      `Daily commission job for ${today}: generated=${result.generated}, skipped=${result.skipped}`,
-    );
+    const lockRunner = this.dataSource.createQueryRunner();
+    let lockAcquired = false;
+    try {
+      await lockRunner.connect();
+      const [lock] = (await lockRunner.query(
+        'SELECT pg_try_advisory_lock($1, $2) AS locked',
+        [1700000003, 1],
+      )) as Array<{ locked: boolean }>;
+      if (!lock?.locked) {
+        this.logger.debug(`Daily commission job for ${today} is already running on another instance`);
+        return;
+      }
+      lockAcquired = true;
+
+      const result = await this.generateDailyCommissions(today);
+      this.logger.log(
+        `Daily commission job for ${today}: generated=${result.generated}, skipped=${result.skipped}`,
+      );
+    } finally {
+      try {
+        if (lockAcquired) {
+          await lockRunner.query('SELECT pg_advisory_unlock($1, $2)', [1700000003, 1]);
+        }
+      } finally {
+        await lockRunner.release();
+      }
+    }
   }
 
   async generateDailyCommissions(targetDate?: string) {
