@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -9,16 +10,21 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiConsumes,
   ApiCookieAuth,
   ApiOperation,
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../common/decorators/permissions.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -39,6 +45,7 @@ import {
   WithdrawalsService,
   isWithdrawalDaySunday,
 } from './withdrawals.service.js';
+import type { TransactionMessageFile } from '../mfs-commissions/utils/mfs-attachment.util.js';
 
 @ApiTags('Withdrawals')
 @ApiBearerAuth('bearer')
@@ -113,6 +120,28 @@ export class WithdrawalsController {
     };
   }
 
+  @Get('withdrawals/:id/screenshot')
+  @ApiOperation({ summary: 'View or download admin payout screenshot for an owned withdrawal' })
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  async getMyWithdrawalScreenshot(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('download') download: string | undefined,
+    @Res() response: Response,
+  ) {
+    const file = await this.withdrawalsService.getAdminScreenshot(actor, id);
+    const disposition =
+      download === '1' || download === 'true' ? 'attachment' : 'inline';
+    response.set({
+      'Content-Type': file.mimeType,
+      'Content-Length': file.buffer.length.toString(),
+      'Content-Disposition': `${disposition}; filename="${file.fileName}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.send(file.buffer);
+  }
+
   @Get('admin/withdrawals')
   @ApiOperation({ summary: 'List all withdrawal requests (ADMIN only)' })
   @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
@@ -136,15 +165,55 @@ export class WithdrawalsController {
     };
   }
 
+  @Get('admin/withdrawals/:id/screenshot')
+  @ApiOperation({ summary: 'View or download admin payout screenshot (ADMIN/EMPLOYEE)' })
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @RequirePermissions('withdrawals.view')
+  async getAdminWithdrawalScreenshot(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('download') download: string | undefined,
+    @Res() response: Response,
+  ) {
+    const file = await this.withdrawalsService.getAdminScreenshot(actor, id);
+    const disposition =
+      download === '1' || download === 'true' ? 'attachment' : 'inline';
+    response.set({
+      'Content-Type': file.mimeType,
+      'Content-Length': file.buffer.length.toString(),
+      'Content-Disposition': `${disposition}; filename="${file.fileName}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.send(file.buffer);
+  }
+
   @Patch('admin/withdrawals/:id/approve')
   @ApiSecurity('csrf')
-  @ApiOperation({ summary: 'Approve withdrawal request (ADMIN only)' })
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiOperation({ summary: 'Approve withdrawal request with optional payout screenshot (ADMIN only)' })
   @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
   @RequirePermissions('withdrawals.approve')
+  @UseInterceptors(
+    FileInterceptor('screenshot', {
+      limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+      fileFilter: (_req, file, callback) => {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+          callback(
+            new BadRequestException('Screenshot must be PNG, JPG, or WEBP.'),
+            false,
+          );
+          return;
+        }
+        callback(null, true);
+      },
+    }),
+  )
   async approve(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ProcessWithdrawalDto,
+    @UploadedFile() screenshot: TransactionMessageFile | undefined,
     @Req() req: Request,
   ) {
     const data = await this.withdrawalsService.approve(
@@ -155,6 +224,7 @@ export class WithdrawalsController {
         ipAddress: extractClientIp(req),
         userAgent: extractUserAgent(req),
       },
+      screenshot,
     );
     return {
       success: true,

@@ -1,6 +1,8 @@
+import { basename } from 'node:path';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -13,9 +15,14 @@ import {
   LedgerEntryType,
   WithdrawalStatus,
 } from '../common/enums/investment.enum.js';
+import { RoleName } from '../common/enums/role-name.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { formatMoney, toDecimal } from '../common/utils/decimal.util.js';
 import { CommissionLedger } from '../commissions/entities/commission-ledger.entity.js';
+import {
+  isValidTransactionMessageImage,
+  type TransactionMessageFile,
+} from '../mfs-commissions/utils/mfs-attachment.util.js';
 import { User } from '../users/entities/user.entity.js';
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import type { CreateWithdrawalDto } from './dto/withdrawal.dto.js';
@@ -231,7 +238,14 @@ export class WithdrawalsService {
     withdrawalId: number,
     remarks: string | undefined,
     meta: RequestMeta,
+    screenshot?: TransactionMessageFile,
   ) {
+    if (screenshot && !isValidTransactionMessageImage(screenshot)) {
+      throw new BadRequestException(
+        'Payout screenshot must be a valid PNG, JPG, or WEBP image.',
+      );
+    }
+
     const approved = await this.dataSource.transaction(async (manager) => {
       const wdRepo = manager.getRepository(Withdrawal);
       const wd = await wdRepo
@@ -252,9 +266,19 @@ export class WithdrawalsService {
       wd.status = WithdrawalStatus.COMPLETED;
       wd.adminId = actor.id;
       wd.processedDate = new Date();
-      wd.adminRemarks = remarks?.trim() ?? null;
+      wd.adminRemarks = remarks?.trim() || null;
 
-      return wdRepo.save(wd);
+      if (screenshot) {
+        wd.adminScreenshotData = screenshot.buffer;
+        wd.adminScreenshotMimeType = screenshot.mimetype;
+        wd.adminScreenshotFileName = basename(screenshot.originalname)
+          .replace(/[^\w.-]/g, '_')
+          .slice(0, 255);
+      }
+
+      const saved = await wdRepo.save(wd);
+      saved.adminScreenshotData = null;
+      return saved;
     });
 
     await this.auditLogsService.record({
@@ -263,12 +287,46 @@ export class WithdrawalsService {
       action: 'WITHDRAWAL_APPROVED',
       module: 'withdrawals',
       description: `Approved withdrawal #${approved.id} for ${approved.amount}`,
-      newValues: { id: approved.id, status: approved.status },
+      newValues: {
+        id: approved.id,
+        status: approved.status,
+        hasScreenshot: Boolean(approved.adminScreenshotMimeType),
+      },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
 
     return approved;
+  }
+
+  async getAdminScreenshot(actor: AuthenticatedUser, withdrawalId: number) {
+    const wd = await this.withdrawalRepo
+      .createQueryBuilder('wd')
+      .addSelect('wd.adminScreenshotData')
+      .where('wd.id = :id', { id: withdrawalId })
+      .getOne();
+
+    if (!wd) {
+      throw new NotFoundException('Withdrawal request not found');
+    }
+
+    if (
+      (actor.roleName === RoleName.AGENT || actor.roleName === RoleName.STAR) &&
+      wd.agentId !== actor.id
+    ) {
+      throw new ForbiddenException('Access denied');
+    }
+
+    if (!wd.adminScreenshotData || !wd.adminScreenshotMimeType) {
+      throw new NotFoundException('Payout screenshot not found');
+    }
+
+    return {
+      buffer: wd.adminScreenshotData,
+      mimeType: wd.adminScreenshotMimeType,
+      fileName:
+        wd.adminScreenshotFileName || `withdrawal-${wd.id}-screenshot.png`,
+    };
   }
 
   async reject(

@@ -66,6 +66,30 @@ export class Withdrawal {
   @Column({ name: 'admin_remarks', type: 'text', nullable: true })
   adminRemarks: string | null;
 
+  @Column({
+    name: 'admin_screenshot_data',
+    type: 'bytea',
+    nullable: true,
+    select: false,
+  })
+  adminScreenshotData: Buffer | null;
+
+  @Column({
+    name: 'admin_screenshot_mime_type',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
+  adminScreenshotMimeType: string | null;
+
+  @Column({
+    name: 'admin_screenshot_file_name',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  adminScreenshotFileName: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
