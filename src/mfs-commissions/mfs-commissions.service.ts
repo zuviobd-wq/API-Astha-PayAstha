@@ -1793,10 +1793,10 @@ export class MfsCommissionsService {
       }
 
       const details = [
-        'Payment proof submitted.',
-        dto.senderAccountNumber?.trim() ? `Sender account: ${dto.senderAccountNumber.trim()}` : null,
+        `Payment Proof Submitted (${tx.transactionCode})`,
+        dto.senderAccountNumber?.trim() ? `Sender Number: ${dto.senderAccountNumber.trim()}` : null,
         dto.agentTransactionId?.trim() ? `Transaction ID: ${dto.agentTransactionId.trim()}` : null,
-        dto.message?.trim() || null,
+        dto.message?.trim() ? `Note: ${dto.message.trim()}` : null,
       ].filter(Boolean).join('\n');
       const messageRepo = manager.getRepository(MfsTransactionMessage);
       const message = await messageRepo.save(messageRepo.create({
@@ -3221,7 +3221,10 @@ export class MfsCommissionsService {
     }
     if (options.adminCashOperationRequestOnly) qb.andWhere('tx.isAdminCashOperationRequest = true');
     if (options.search?.trim()) {
-      qb.andWhere('(tx.transactionCode ILIKE :search OR tx.externalReferenceId ILIKE :search)', { search: `%${options.search.trim()}%` });
+      qb.andWhere(
+        '(tx.transactionCode ILIKE :search OR tx.customerReference ILIKE :search OR tx.externalReferenceId ILIKE :search OR tx.senderAccountNumber ILIKE :search)',
+        { search: `%${options.search.trim()}%` },
+      );
     }
 
     const [items, total] = await qb.getManyAndCount();

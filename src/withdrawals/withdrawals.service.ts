@@ -23,11 +23,10 @@ import { Withdrawal } from './entities/withdrawal.entity.js';
 import { assertSecurityDepositApproved } from '../security-deposits/security-deposit-access.js';
 
 export function isWithdrawalDaySunday(date: Date = new Date()): boolean {
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    timeZone: 'Asia/Dhaka',
-  }).format(date);
-  return weekday === 'Sun';
+  // Asia/Dhaka is permanently UTC+6 (no daylight saving time).
+  // Computing via fixed offset ensures consistent Sunday detection across all locales/ICU builds.
+  const dhakaMs = date.getTime() + 6 * 60 * 60 * 1000;
+  return new Date(dhakaMs).getUTCDay() === 0;
 }
 
 @Injectable()

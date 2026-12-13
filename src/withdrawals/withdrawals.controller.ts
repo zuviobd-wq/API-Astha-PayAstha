@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Patch,
@@ -48,16 +49,23 @@ export class WithdrawalsController {
   constructor(private readonly withdrawalsService: WithdrawalsService) {}
 
   @Get('withdrawals/window')
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Check if weekly Sunday withdrawal window is open' })
-  @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('withdrawals.view')
+  @Roles(RoleName.AGENT, RoleName.STAR, RoleName.ADMIN, RoleName.EMPLOYEE)
   getWindowStatus() {
+    const now = new Date();
+    const isSunday = isWithdrawalDaySunday(now);
+    const dhakaDate = new Date(now.getTime() + 6 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
     return {
       success: true,
       message: 'Withdrawal window status retrieved',
       data: {
-        isSunday: isWithdrawalDaySunday(),
+        isSunday,
         withdrawalDay: 'Sunday',
+        timezone: 'Asia/Dhaka',
+        dhakaDate,
       },
     };
   }
