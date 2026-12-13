@@ -27,6 +27,15 @@ type ChatSocket = Socket & {
 type TransactionMessageNotice = {
   id: number;
   transactionId: number;
+  senderId?: number | null;
+  senderName?: string;
+  senderRole?: string;
+  content?: string | null;
+  attachmentMimeType?: string | null;
+  attachmentFileName?: string | null;
+  attachmentUrl?: string | null;
+  readAt?: string | Date | null;
+  createdAt?: string | Date;
 };
 
 type CashOperationNotice = {
@@ -144,6 +153,26 @@ export class MfsTransactionChatGateway
     if (Number.isSafeInteger(transactionId) && transactionId > 0) {
       await client.leave(this.roomName(transactionId));
     }
+  }
+
+  @SubscribeMessage('transaction:typing')
+  handleTyping(
+    @ConnectedSocket() client: ChatSocket,
+    @MessageBody() payload: { transactionId: number; isTyping?: boolean },
+  ) {
+    const actor = client.data.user;
+    const transactionId = payload?.transactionId;
+    if (!actor || !Number.isSafeInteger(transactionId) || transactionId <= 0) {
+      return;
+    }
+    const room = this.roomName(transactionId);
+    if (!client.rooms.has(room)) return;
+    client.to(room).emit('transaction:typing', {
+      transactionId,
+      senderId: actor.id,
+      senderName: actor.fullName,
+      isTyping: Boolean(payload?.isTyping),
+    });
   }
 
   publishMessage(message: TransactionMessageNotice) {

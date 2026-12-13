@@ -7,15 +7,19 @@ const DEVELOPMENT_ORIGINS = [
   'http://127.0.0.1:3001',
 ];
 
+const PRODUCTION_ORIGINS = [
+  'https://sky-payment-company-frontend.vercel.app',
+  'http://sky-payment-company-frontend.vercel.app',
+];
+
 export function getAllowedCorsOrigins(config: ConfigService): Set<string> {
-  const fallback =
-    config.get<string>('NODE_ENV') === 'production'
-      ? ''
-      : DEVELOPMENT_ORIGINS.join(',');
-  return new Set(
-    (config.get<string>('CORS_ORIGINS', fallback) ?? '')
-      .split(',')
-      .map((origin) => origin.trim())
-      .filter(Boolean),
-  );
+  const isProd = config.get<string>('NODE_ENV') === 'production';
+  const fallback = isProd
+    ? PRODUCTION_ORIGINS.join(',')
+    : [...DEVELOPMENT_ORIGINS, ...PRODUCTION_ORIGINS].join(',');
+  const configured = (config.get<string>('CORS_ORIGINS', fallback) ?? '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return new Set([...PRODUCTION_ORIGINS, ...configured]);
 }
