@@ -214,6 +214,31 @@ export class MfsCommissionsController {
     return { success: true, message: 'Cash operation requests loaded', data };
   }
 
+  @Post('agent/admin-cash-operation-requests/:id/confirm')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Confirm receipt of an admin cash-in request and credit agent balance' })
+  async confirmAdminCashInRequest(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: Request,
+  ) {
+    const result = await this.mfsService.confirmAdminCashInRequest(actor, id, {
+      ipAddress: extractClientIp(req),
+      userAgent: extractUserAgent(req),
+    });
+    if (result.message) {
+      this.transactionChatGateway.publishMessage(result.message);
+    }
+    this.transactionChatGateway.publishCashOperationDecision(result.transaction);
+    return {
+      success: true,
+      message: 'Cash-in confirmed and credited to your available balance',
+      data: result.transaction,
+    };
+  }
+
   @Post('agent/admin-cash-operation-requests/:id/proof')
   @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')

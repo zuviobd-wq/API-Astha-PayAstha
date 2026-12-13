@@ -1675,17 +1675,17 @@ export class MfsCommissionsService {
           proofSubmittedAt: isCashIn ? now : null,
           proofMessageId: null,
           performedById: actor.id,
-          requiresAgentAcknowledgement: false,
+          requiresAgentAcknowledgement: isCashIn,
           agentAcknowledgedAt: null,
           cycleNumber: await this.allocateCycleNumber(manager, agentId, dto.transactionType),
           transactionDate: now,
-          verificationStatus: isCashIn ? MfsVerificationStatus.VERIFIED : MfsVerificationStatus.UNVERIFIED,
-          status: isCashIn ? MfsTransactionStatus.COMPLETED : MfsTransactionStatus.PENDING,
+          verificationStatus: MfsVerificationStatus.UNVERIFIED,
+          status: MfsTransactionStatus.PENDING,
           commissionRate: formatMoney(rate),
           commissionAmount,
-          commissionGenerated: isCashIn && agent.agentCategory === AgentCategory.B,
-          verifiedById: isCashIn ? actor.id : null,
-          verifiedAt: isCashIn ? now : null,
+          commissionGenerated: false,
+          verifiedById: null,
+          verifiedAt: null,
           notes: dto.notes?.trim() || null,
           rejectionReason: null,
           balanceBefore: null,
@@ -1694,10 +1694,10 @@ export class MfsCommissionsService {
         }));
 
         const title = isCashIn
-          ? 'Cash-in completed by admin'
+          ? 'New cash-in request'
           : 'New cash-out request';
         const chatSummaryLines = [
-          `${isCashIn ? 'Cash-In Completed' : 'Cash-Out Request'} (${tx.transactionCode})`,
+          `${isCashIn ? 'Cash-In Request' : 'Cash-Out Request'} (${tx.transactionCode})`,
           `Amount: ৳${tx.amount}`,
           `Payment Method: ${resolvedMethodName}`,
           `Payment Number: ${tx.destinationPaymentNumber}`,
@@ -1724,35 +1724,24 @@ export class MfsCommissionsService {
           tx.proofMessageId = savedMessage.id;
           tx.paymentScreenshotUrl = `/api/v1/admin/cash-operation-requests/${tx.id}/proof`;
           tx = await txRepo.save(tx);
-          await this.applyBalanceChange(
-            manager,
-            tx,
-            'ADMIN_CASH_IN',
-            amount,
-            new Decimal(0),
-            `Admin cash-in ${tx.transactionCode} sent with screenshot`,
-          );
-          if (agent.agentCategory === AgentCategory.B && toDecimal(commissionAmount).gt(0)) {
-            await this.creditTransactionCommission(manager, tx);
-          }
         }
 
         await this.createAgentNotification(
           manager,
           tx,
-          isCashIn ? 'ADMIN_CASH_IN_COMPLETED' : 'ADMIN_CASH_OPERATION_REQUEST',
+          'ADMIN_CASH_OPERATION_REQUEST',
           title,
           isCashIn
-            ? `Admin sent Cash-in of ৳${tx.amount} to ${resolvedMethodName}: ${destinationPaymentNumber} with payment screenshot. Available balance updated.`
+            ? `Admin sent Cash-in of ৳${tx.amount} (${resolvedMethodName}: ${destinationPaymentNumber}) with payment screenshot. Review and confirm receipt to credit your balance.`
             : `Admin requested cash-out of ৳${tx.amount} (${resolvedMethodName}: ${destinationPaymentNumber}). Complete the payment and submit proof by ${tx.deadlineAt?.toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} (Dhaka time).`,
         );
         await this.recordAdminFinancialAudit(
           manager,
           actor,
           tx,
-          isCashIn ? 'ADMIN_CASH_IN_COMPLETED' : 'ADMIN_CASH_OPERATION_REQUESTED',
+          'ADMIN_CASH_OPERATION_REQUESTED',
           isCashIn
-            ? `Completed admin cash-in ${tx.transactionCode} for agent #${agentId} with screenshot`
+            ? `Created admin cash-in request ${tx.transactionCode} for agent #${agentId} with screenshot (awaiting agent confirmation)`
             : `Created admin cash-out request ${tx.transactionCode} for agent #${agentId}`,
           meta,
         );
@@ -1782,6 +1771,127 @@ export class MfsCommissionsService {
       relations: ['category', 'paymentMethod'],
       order: { createdAt: 'DESC', id: 'DESC' },
       take: 10,
+    });
+  }
+
+  async confirmAdminCashInRequest(
+    actor: AuthenticatedUser,
+    transactionId: number,
+    meta: RequestMeta,
+    now = new Date(),
+  ) {
+    return this.dataSource.transaction(async (manager) => {
+      const txRepo = manager.getRepository(MfsTransaction);
+      const tx = await txRepo.createQueryBuilder('tx')
+        .setLock('pessimistic_write')
+        .where('tx.id = :transactionId', { transactionId })
+        .andWhere('tx.agentId = :agentId', { agentId: actor.id })
+        .andWhere('tx.isAdminCashOperationRequest = true')
+        .andWhere('tx.transactionType = :type', { type: MfsTransactionType.CASH_IN })
+        .getOne();
+
+      if (!tx) throw new NotFoundException('Cash-in request not found');
+      if (tx.status === MfsTransactionStatus.COMPLETED) {
+        return { transaction: tx, message: null };
+      }
+      if (![MfsTransactionStatus.PENDING, MfsTransactionStatus.PROCESSING].includes(tx.status)) {
+        throw new ConflictException(`Cannot confirm Cash-in in ${tx.status} status`);
+      }
+
+      const agent = await manager.getRepository(User).createQueryBuilder('user')
+        .innerJoinAndSelect('user.role', 'role')
+        .where('user.id = :agentId', { agentId: actor.id })
+        .setLock('pessimistic_write')
+        .getOne();
+      const category = tx.categoryId === null ? null : await manager.getRepository(InvestmentPlan).findOne({
+        where: { id: tx.categoryId, status: PlanStatus.ACTIVE, deletedAt: IsNull() },
+      });
+      if (
+        !agent ||
+        agent.status !== UserStatus.ACTIVE ||
+        ![RoleName.AGENT, RoleName.STAR].includes(agent.role.name as RoleName) ||
+        !category
+      ) {
+        throw new BadRequestException('Your agent account or service category is not active');
+      }
+      this.assertAgentCategory(agent, category);
+
+      await this.lockAgentBalance(manager, actor.id);
+      const securityDepositLimit =
+        agent.securityDepositApprovedAt && agent.securityDepositAmount
+          ? toDecimal(agent.securityDepositAmount)
+          : new Decimal(0);
+      const heldAdminCashIn = await this.getAdminCashOperationHeldBalance(manager, actor.id);
+      const pending = await this.getPendingAdminCashOperationAmount(
+        manager,
+        actor.id,
+        MfsTransactionType.CASH_IN,
+        now,
+        tx.id,
+      );
+      const maximumCashIn = securityDepositLimit.gt(0)
+        ? Decimal.max(0, securityDepositLimit.minus(heldAdminCashIn).minus(pending))
+        : new Decimal(0);
+
+      const amount = toDecimal(tx.amount);
+      if (amount.gt(maximumCashIn)) {
+        throw new ConflictException(
+          `Agent limits changed. Current remaining security-deposit Cash-in limit is ৳${formatMoney(maximumCashIn)}.`,
+        );
+      }
+
+      const shouldCreditCommission =
+        agent.agentCategory === AgentCategory.B && toDecimal(tx.commissionAmount).gt(0);
+      tx.status = MfsTransactionStatus.COMPLETED;
+      tx.verificationStatus = MfsVerificationStatus.VERIFIED;
+      tx.verifiedAt = now;
+      tx.verifiedById = tx.performedById ?? actor.id;
+      tx.agentAcknowledgedAt = now;
+      tx.commissionGenerated = shouldCreditCommission;
+
+      const savedTx = await txRepo.save(tx);
+      await this.applyBalanceChange(
+        manager,
+        savedTx,
+        'ADMIN_CASH_IN',
+        amount,
+        new Decimal(0),
+        `Admin cash-in ${savedTx.transactionCode} confirmed by agent`,
+      );
+      if (shouldCreditCommission) {
+        await this.creditTransactionCommission(manager, savedTx);
+      }
+
+      const messageRepo = manager.getRepository(MfsTransactionMessage);
+      const savedMessage = await messageRepo.save(messageRepo.create({
+        transactionId: savedTx.id,
+        senderId: actor.id,
+        senderName: actor.fullName,
+        senderRole: actor.roleName,
+        content: `Confirmed receipt of Admin Cash-in (${savedTx.transactionCode}) — ৳${savedTx.amount} credited.`,
+        attachmentData: null,
+        attachmentMimeType: null,
+        attachmentFileName: null,
+        readAt: null,
+      }));
+
+      await this.recordAdminFinancialAudit(
+        manager,
+        actor,
+        savedTx,
+        'ADMIN_CASH_IN_CONFIRMED',
+        `Agent #${actor.id} confirmed admin cash-in ${savedTx.transactionCode} (৳${savedTx.amount})`,
+        meta,
+      );
+
+      return {
+        transaction: savedTx,
+        message: {
+          ...savedMessage,
+          attachmentData: undefined,
+          attachmentUrl: null,
+        },
+      };
     });
   }
 
