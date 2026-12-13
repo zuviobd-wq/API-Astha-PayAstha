@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  Allow,
   IsEnum,
   IsOptional,
   IsInt,
@@ -47,6 +48,8 @@ export class UpdateUserDto {
     format: 'binary',
     description: 'Optional replacement NID front image, stored privately',
   })
+  @Allow()
+  @IsOptional()
   nidFrontImage?: string;
 
   @ApiPropertyOptional({
@@ -54,6 +57,8 @@ export class UpdateUserDto {
     format: 'binary',
     description: 'Optional replacement NID back image, stored privately',
   })
+  @Allow()
+  @IsOptional()
   nidBackImage?: string;
 
   @ApiPropertyOptional({ example: 'Sky Agent Enterprise', nullable: true })

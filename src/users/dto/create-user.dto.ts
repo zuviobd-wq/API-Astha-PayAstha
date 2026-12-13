@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  Allow,
   IsArray,
   IsEmail,
   IsEnum,
@@ -66,6 +67,8 @@ export class CreateUserDto {
     format: 'binary',
     description: 'Optional NID front image, stored privately',
   })
+  @Allow()
+  @IsOptional()
   nidFrontImage?: string;
 
   @ApiPropertyOptional({
@@ -73,6 +76,8 @@ export class CreateUserDto {
     format: 'binary',
     description: 'Optional NID back image, stored privately',
   })
+  @Allow()
+  @IsOptional()
   nidBackImage?: string;
 
   @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
