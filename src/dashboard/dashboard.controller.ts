@@ -52,4 +52,17 @@ export class DashboardController {
       data,
     };
   }
+
+  @Get('agent-leaderboard')
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.AGENT, RoleName.STAR, RoleName.ADMIN, RoleName.EMPLOYEE)
+  @ApiOperation({ summary: 'Get top agent performance leaderboard for authenticated users' })
+  async getAgentLeaderboard(@CurrentUser() user: AuthenticatedUser) {
+    const data = await this.dashboardService.getAgentLeaderboard(user.id);
+    return {
+      success: true,
+      message: 'Agent leaderboard loaded successfully',
+      data,
+    };
+  }
 }

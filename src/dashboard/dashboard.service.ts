@@ -161,4 +161,85 @@ export class DashboardService {
 
     return rows[0]?.overview ?? {};
   }
+
+  async getAgentLeaderboard(actorUserId: number) {
+    const rows = (await this.dataSource.query(
+      `
+      WITH ranked AS (
+        SELECT
+          ROW_NUMBER() OVER (
+            ORDER BY
+              count(tx.id) DESC,
+              (
+                COALESCE(sum(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN'), 0) +
+                COALESCE(sum(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT'), 0)
+              ) DESC,
+              u.full_name ASC
+          )::int AS rank,
+          u.id AS user_id,
+          u.full_name AS agent_name,
+          u.agent_category AS category,
+          count(tx.id)::int AS transaction_count,
+          count(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN')::int AS cash_in_count,
+          COALESCE(sum(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_IN'), 0) AS cash_in_amount,
+          count(tx.id) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT')::int AS cash_out_count,
+          COALESCE(sum(tx.amount) FILTER (WHERE tx.status = 'COMPLETED' AND tx.transaction_type = 'CASH_OUT'), 0) AS cash_out_amount
+        FROM users u
+        JOIN roles r ON r.id = u.role_id
+        LEFT JOIN mfs_transactions tx ON tx.agent_id = u.id
+        WHERE r.name IN ('AGENT', 'STAR') AND u.deleted_at IS NULL
+        GROUP BY u.id, u.full_name, u.agent_category
+      )
+      SELECT jsonb_build_object(
+        'generatedAt', now(),
+        'totalAgents', (SELECT count(*)::int FROM ranked),
+        'topPerformers', COALESCE((
+          SELECT jsonb_agg(
+            jsonb_build_object(
+              'rank', r.rank,
+              'agentId', CASE WHEN r.user_id = $1 THEN r.user_id ELSE 0 END,
+              'agentName', r.agent_name,
+              'category', r.category,
+              'transactionCount', r.transaction_count,
+              'cashInCount', r.cash_in_count,
+              'cashInAmount', r.cash_in_amount,
+              'cashOutCount', r.cash_out_count,
+              'cashOutAmount', r.cash_out_amount,
+              'isCurrentUser', (r.user_id = $1)
+            )
+            ORDER BY r.rank ASC
+          )
+          FROM (SELECT * FROM ranked ORDER BY rank ASC LIMIT 10) r
+        ), '[]'::jsonb),
+        'myStanding', (
+          SELECT jsonb_build_object(
+            'rank', r.rank,
+            'agentId', r.user_id,
+            'agentName', r.agent_name,
+            'category', r.category,
+            'transactionCount', r.transaction_count,
+            'cashInCount', r.cash_in_count,
+            'cashInAmount', r.cash_in_amount,
+            'cashOutCount', r.cash_out_count,
+            'cashOutAmount', r.cash_out_amount,
+            'isCurrentUser', true
+          )
+          FROM ranked r
+          WHERE r.user_id = $1
+          LIMIT 1
+        )
+      ) AS leaderboard
+      `,
+      [actorUserId],
+    )) as Array<{ leaderboard: Record<string, unknown> }>;
+
+    return (
+      rows[0]?.leaderboard ?? {
+        generatedAt: new Date().toISOString(),
+        totalAgents: 0,
+        topPerformers: [],
+        myStanding: null,
+      }
+    );
+  }
 }
