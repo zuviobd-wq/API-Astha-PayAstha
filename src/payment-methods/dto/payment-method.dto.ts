@@ -58,6 +58,12 @@ export class CreatePaymentMethodDto {
   @MaxLength(500)
   qrCodeUrl?: string;
 
+  @ApiPropertyOptional({ example: 'https://i.ibb.co/example/logo.png' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  logoImageUrl?: string;
+
   @ApiPropertyOptional({ enum: PlanStatus, default: PlanStatus.ACTIVE })
   @IsOptional()
   @IsEnum(PlanStatus)
@@ -111,6 +117,12 @@ export class UpdatePaymentMethodDto {
   @IsString()
   @MaxLength(500)
   qrCodeUrl?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  logoImageUrl?: string | null;
 
   @ApiPropertyOptional({ enum: PlanStatus })
   @IsOptional()

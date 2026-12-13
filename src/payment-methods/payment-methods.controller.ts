@@ -20,6 +20,7 @@ import {
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { Public } from '../common/decorators/public.decorator.js';
 import { RequirePermissions } from '../common/decorators/permissions.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
@@ -45,6 +46,25 @@ export class PaymentMethodsController {
   constructor(
     private readonly paymentMethodsService: PaymentMethodsService,
   ) {}
+
+  @Get('public/payment-methods')
+  @Public()
+  @ApiOperation({ summary: 'List active payment methods and logos for public homepage' })
+  async listPublic() {
+    const methods = await this.paymentMethodsService.findAll(false);
+    const data = methods.map((m) => ({
+      id: m.id,
+      methodName: m.methodName,
+      accountType: m.accountType,
+      bankName: m.bankName,
+      logoImageUrl: m.logoImageUrl ?? m.qrCodeUrl ?? null,
+    }));
+    return {
+      success: true,
+      message: 'Public payment methods retrieved successfully',
+      data,
+    };
+  }
 
   @Get('payment-methods')
   @ApiOperation({ summary: 'List active payment methods (or all for ADMIN)' })

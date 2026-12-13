@@ -53,6 +53,7 @@ export class PaymentMethodsService {
       branchName: dto.branchName?.trim() || null,
       instructions: dto.instructions?.trim() ?? '',
       qrCodeUrl: dto.qrCodeUrl?.trim() || null,
+      logoImageUrl: dto.logoImageUrl?.trim() || null,
       status: dto.status ?? PlanStatus.ACTIVE,
       createdById: actor.id,
       updatedById: actor.id,

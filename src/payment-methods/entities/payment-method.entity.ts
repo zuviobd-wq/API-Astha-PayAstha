@@ -45,6 +45,9 @@ export class PaymentMethod {
   @Column({ name: 'qr_code_url', type: 'varchar', length: 500, nullable: true })
   qrCodeUrl: string | null;
 
+  @Column({ name: 'logo_image_url', type: 'varchar', length: 500, nullable: true })
+  logoImageUrl: string | null;
+
   @Column({ type: 'varchar', length: 30, default: PlanStatus.ACTIVE })
   status: PlanStatus;
 
