@@ -39,8 +39,8 @@ export class AgentPaymentAccountsService {
     if (dto.methodType === 'MOBILE_BANKING' && !providerName) {
       throw new BadRequestException('Mobile banking provider name is required');
     }
-    if (dto.methodType === 'BANK' && (!bankName || !bankAccountType || !branchName)) {
-      throw new BadRequestException('Bank name, account type, and branch name are required');
+    if (dto.methodType === 'BANK' && !bankName) {
+      throw new BadRequestException('Bank name is required');
     }
 
     const account = this.accounts.create({
@@ -88,8 +88,8 @@ export class AgentPaymentAccountsService {
     if (effectiveMethodType === 'MOBILE_BANKING' && !account.providerName) {
       throw new BadRequestException('Mobile banking provider name is required');
     }
-    if (effectiveMethodType === 'BANK' && (!account.bankName || !account.bankAccountType || !account.branchName)) {
-      throw new BadRequestException('Bank name, account type, and branch name are required');
+    if (effectiveMethodType === 'BANK' && !account.bankName) {
+      throw new BadRequestException('Bank name is required');
     }
     const saved = await this.accounts.save(account);
     await this.recordAudit(actor, 'AGENT_PAYMENT_ACCOUNT_UPDATED', saved, meta);

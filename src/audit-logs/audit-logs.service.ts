@@ -121,11 +121,15 @@ export class AuditLogsService {
   async findAgentActivity(adminId: number, options?: { page?: number; limit?: number }) {
     const page = Math.max(1, Math.trunc(options?.page ?? 1));
     const limit = Math.min(100, Math.max(1, Math.trunc(options?.limit ?? 20)));
+    const monitoredRoles = ['AGENT', 'EMPLOYEE', 'STAR'];
+
     const qb = this.auditLogRepo.createQueryBuilder('log')
       .leftJoin('log.actorUser', 'actor')
       .leftJoin('actor.role', 'role')
-      .addSelect(['actor.id', 'actor.fullName', 'actor.email'])
-      .where('role.name IN (:...agentRoles)', { agentRoles: ['AGENT', 'STAR'] })
+      .addSelect(['actor.id', 'actor.fullName', 'actor.email', 'role.name'])
+      .where('role.name IN (:...monitoredRoles)', { monitoredRoles })
+      .andWhere("log.action NOT LIKE 'HTTP_%'")
+      .andWhere('(log.actorUserId IS NULL OR log.actorUserId != :adminId)', { adminId })
       .orderBy('log.createdAt', 'DESC')
       .addOrderBy('log.id', 'DESC')
       .skip((page - 1) * limit)
@@ -140,7 +144,9 @@ export class AuditLogsService {
       .innerJoin('log.actorUser', 'actor')
       .innerJoin('actor.role', 'role')
       .leftJoin(AdminActivityRead, 'activityRead', 'activityRead.auditLogId = log.id AND activityRead.adminId = :adminId', { adminId })
-      .where('role.name IN (:...agentRoles)', { agentRoles: ['AGENT', 'STAR'] })
+      .where('role.name IN (:...monitoredRoles)', { monitoredRoles })
+      .andWhere("log.action NOT LIKE 'HTTP_%'")
+      .andWhere('(log.actorUserId IS NULL OR log.actorUserId != :adminId)', { adminId })
       .andWhere('activityRead.id IS NULL')
       .getCount();
 
@@ -153,9 +159,9 @@ export class AuditLogsService {
 
   async markAgentActivityRead(admin: AuthenticatedUser, auditLogId: number) {
     const log = await this.auditLogRepo.findOne({ where: { id: auditLogId }, relations: ['actorUser', 'actorUser.role'] });
-    if (!log) throw new NotFoundException('Agent activity not found');
-    if (!['AGENT', 'STAR'].includes(log.actorUser?.role?.name ?? '')) {
-      throw new ForbiddenException('This activity was not performed by an agent');
+    if (!log) throw new NotFoundException('Activity notification not found');
+    if (!['AGENT', 'EMPLOYEE', 'STAR'].includes(log.actorUser?.role?.name ?? '')) {
+      throw new ForbiddenException('This activity was not performed by an agent or employee');
     }
     await this.adminActivityReadRepo.upsert({ adminId: admin.id, auditLogId }, ['adminId', 'auditLogId']);
     return { auditLogId, isRead: true };

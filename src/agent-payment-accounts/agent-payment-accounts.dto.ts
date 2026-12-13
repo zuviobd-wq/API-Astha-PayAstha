@@ -46,16 +46,14 @@ export class CreateAgentPaymentAccountDto {
   bankName?: string;
 
   @ApiPropertyOptional({ example: 'Savings' })
-  @ValidateIf((dto: CreateAgentPaymentAccountDto) => dto.methodType === 'BANK')
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(50)
   bankAccountType?: string;
 
   @ApiPropertyOptional({ example: 'Dhanmondi Branch' })
-  @ValidateIf((dto: CreateAgentPaymentAccountDto) => dto.methodType === 'BANK')
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(150)
   branchName?: string;
 
