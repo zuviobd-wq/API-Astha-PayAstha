@@ -52,7 +52,7 @@ export class AuditLogsService {
     private readonly auditLogRepo: Repository<AuditLog>,
     @InjectRepository(AdminActivityRead)
     private readonly adminActivityReadRepo: Repository<AdminActivityRead>,
-  ) {}
+  ) { }
 
   async record(input: RecordAuditLogInput): Promise<AuditLog> {
     const entry = this.auditLogRepo.create({
