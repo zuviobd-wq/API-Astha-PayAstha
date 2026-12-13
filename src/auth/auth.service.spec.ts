@@ -1,4 +1,4 @@
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
@@ -6,7 +6,12 @@ import type { Response } from 'express';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
 import { hashToken } from '../common/utils/request-metadata.util.js';
+import { User } from '../users/entities/user.entity.js';
 import { AuthService } from './auth.service.js';
+import { PasswordResetToken } from './entities/password-reset-token.entity.js';
+
+const TEST_ACCESS_SECRET = 'access-test-secret-0123456789abcdef0123456789';
+const TEST_REFRESH_SECRET = 'refresh-test-secret-0123456789abcdef0123456789';
 
 describe('AuthService', () => {
   const mockQueryBuilder = {
@@ -21,6 +26,7 @@ describe('AuthService', () => {
     createQueryBuilder: vi.fn().mockReturnValue(mockQueryBuilder),
     findOne: vi.fn(),
     update: vi.fn(),
+    manager: undefined as any,
   };
   const mockRoleRepo = { findOne: vi.fn() };
   const mockPermissionRepo = { findOne: vi.fn() };
@@ -43,7 +49,9 @@ describe('AuthService', () => {
       };
       return map[key] ?? def;
     }),
-    getOrThrow: vi.fn((key: string) => `${key}_secret_value`),
+    getOrThrow: vi.fn((key: string) =>
+      key === 'JWT_ACCESS_SECRET' ? TEST_ACCESS_SECRET : TEST_REFRESH_SECRET,
+    ),
   } as unknown as ConfigService;
 
   const mockSessionsService = {
@@ -111,7 +119,7 @@ describe('AuthService', () => {
         ipAddress: '127.0.0.1',
         userAgent: 'Vitest',
       }),
-    ).rejects.toThrow(ForbiddenException);
+    ).rejects.toThrow(UnauthorizedException);
   });
 
   it('verifies valid credentials with argon2id', async () => {
@@ -171,7 +179,7 @@ describe('AuthService', () => {
       clearCookie: vi.fn(),
     } as unknown as Response;
     const rawToken = 'valid-refresh-token';
-    const expectedHash = hashToken(rawToken, 'JWT_REFRESH_SECRET_secret_value');
+    const expectedHash = hashToken(rawToken, TEST_REFRESH_SECRET);
 
     mockSessionsService.findBySessionId.mockResolvedValue({
       sessionId: 'sid-1',
@@ -203,5 +211,73 @@ describe('AuthService', () => {
       'signed-jwt-token',
       expect.objectContaining({ httpOnly: true }),
     );
+  });
+
+  it('revokes every session when concurrent refresh rotation loses the consume race', async () => {
+    const clearCookie = vi.fn();
+    const res = {
+      cookie: vi.fn(),
+      clearCookie,
+    } as unknown as Response;
+    const rawToken = 'valid-refresh-token';
+    mockSessionsService.findBySessionId.mockResolvedValue({
+      sessionId: 'sid-race',
+      userId: 1,
+      tokenHash: hashToken(rawToken, TEST_REFRESH_SECRET),
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    mockSessionsService.rotateSession.mockRejectedValue(
+      new ConflictException('Refresh session was already consumed'),
+    );
+    mockUserRepo.findOne.mockResolvedValue({
+      id: 1,
+      email: 'u1@sky.com',
+      status: UserStatus.ACTIVE,
+      role: { id: 3, name: RoleName.EMPLOYEE },
+    });
+
+    await expect(
+      service.refreshTokens(
+        {
+          payload: { sub: 1, sid: 'sid-race', jti: 'j1', type: 'refresh' },
+          rawRefreshToken: rawToken,
+        },
+        res,
+        { ipAddress: null, userAgent: null },
+      ),
+    ).rejects.toThrow(UnauthorizedException);
+
+    expect(mockSessionsService.revokeAllUserSessions).toHaveBeenCalledWith(1);
+    expect(clearCookie).toHaveBeenCalled();
+  });
+
+  it('does not change the password when a reset token was already claimed', async () => {
+    mockResetTokenRepo.findOne.mockResolvedValue({ id: 41, userId: 1 });
+    const tokenUpdate = vi.fn().mockResolvedValue({ affected: 0 });
+    const userUpdate = vi.fn();
+    const resetRepo = { update: tokenUpdate };
+    const sessionRepo = { update: vi.fn() };
+    const manager: any = {
+      getRepository: vi.fn((entity: unknown) => {
+        if (entity === PasswordResetToken) return resetRepo;
+        if (entity === User) {
+          return { findOne: vi.fn(), update: userUpdate };
+        }
+        return sessionRepo;
+      }),
+    };
+    mockUserRepo.manager = {
+      transaction: vi.fn((callback: (manager: any) => unknown) => callback(manager)),
+    };
+
+    await expect(
+      service.resetPassword('one-time-token', 'A-new-strong-passphrase', {
+        ipAddress: null,
+        userAgent: null,
+      }),
+    ).rejects.toThrow('Invalid or expired password reset token');
+
+    expect(userUpdate).not.toHaveBeenCalled();
   });
 });

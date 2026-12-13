@@ -4,6 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import type { Request } from 'express';
 import { Strategy } from 'passport-jwt';
 import type { JwtRefreshPayload } from '../../common/interfaces/authenticated-user.interface.js';
+import { getJwtSecret } from '../../common/utils/jwt-secret.util.js';
 
 export interface ValidatedRefreshRequest {
   payload: JwtRefreshPayload;
@@ -28,11 +29,12 @@ export class JwtRefreshStrategy extends PassportStrategy(
   'jwt-refresh',
 ) {
   constructor(configService: ConfigService) {
-    const secret = configService.getOrThrow<string>('JWT_REFRESH_SECRET');
+    const secret = getJwtSecret(configService, 'JWT_REFRESH_SECRET');
     super({
       jwtFromRequest: extractRefreshToken,
       ignoreExpiration: false,
       secretOrKey: secret,
+      algorithms: ['HS256'],
       passReqToCallback: true,
     });
   }

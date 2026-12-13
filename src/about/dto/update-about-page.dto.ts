@@ -21,7 +21,7 @@ import type {
   AboutPillarMotif,
 } from '../about-defaults.js';
 
-const SAFE_HREF_REGEX = /^(\/|https?:\/\/)/i;
+const SAFE_HREF_REGEX = /^(?:\/(?![\\/])[^\s\\]*|https?:\/\/[^\s\\/]+(?:[/?#][^\s\\]*)?)$/i;
 
 export class AboutLedgerItemDto {
   @IsString()

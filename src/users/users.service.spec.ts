@@ -185,6 +185,54 @@ describe('UsersService', () => {
     expect(mockUserRepo.findOne).not.toHaveBeenCalled();
   });
 
+  it('does not expose NID documents to employees with general user-view permission', async () => {
+    const employee: AuthenticatedUser = {
+      id: 7,
+      email: 'employee@sky.com',
+      fullName: 'Employee',
+      roleId: 3,
+      roleName: RoleName.EMPLOYEE,
+      status: UserStatus.ACTIVE,
+      sessionId: 's7',
+      permissions: ['users.view'],
+    };
+
+    await expect(
+      service.getNidDocument(employee, 5, NidDocumentSide.FRONT),
+    ).rejects.toThrow(ForbiddenException);
+    expect(mockUserRepo.findOne).not.toHaveBeenCalled();
+  });
+
+  it('requires commission-management permission before an employee changes agent rates', async () => {
+    const employee: AuthenticatedUser = {
+      id: 7,
+      email: 'employee@sky.com',
+      fullName: 'Employee',
+      roleId: 3,
+      roleName: RoleName.EMPLOYEE,
+      status: UserStatus.ACTIVE,
+      sessionId: 's7',
+      permissions: ['users.update'],
+    };
+    mockUserRepo.findOne.mockResolvedValue({
+      id: 5,
+      email: 'agent@sky.com',
+      fullName: 'Agent',
+      roleId: 2,
+      role: { id: 2, name: RoleName.AGENT },
+    });
+
+    await expect(
+      service.updateUser(
+        employee,
+        5,
+        { customDailyCommissionRate: 2 },
+        { ipAddress: null, userAgent: null },
+      ),
+    ).rejects.toThrow(ForbiddenException);
+    expect(mockUserRepo.save).not.toHaveBeenCalled();
+  });
+
   it('requires a concrete category ID when changing an agent tier', async () => {
     const admin: AuthenticatedUser = {
       id: 1,

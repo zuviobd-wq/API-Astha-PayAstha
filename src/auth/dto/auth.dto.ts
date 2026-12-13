@@ -7,12 +7,14 @@ import {
   IsOptional,
   IsString,
   IsInt,
-  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import { AgentCategory } from '../../common/enums/agent-category.enum.js';
-import { PASSWORD_POLICY_MESSAGE } from '../../users/dto/create-user.dto.js';
+import {
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_POLICY_MESSAGE,
+} from '../../users/dto/create-user.dto.js';
 
 export class RegisterDto {
   @ApiProperty({ example: 3, description: 'Selected active service category ID' })
@@ -79,11 +81,11 @@ export class RegisterDto {
   address?: string;
 
   @ApiProperty({
-    example: '123456',
+    example: 'Correct-Horse-Battery-Staple',
     description: PASSWORD_POLICY_MESSAGE,
   })
   @IsString()
-  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
+  @MinLength(PASSWORD_MIN_LENGTH, { message: PASSWORD_POLICY_MESSAGE })
   @MaxLength(128)
   password: string;
 }
@@ -94,7 +96,7 @@ export class LoginDto {
   @MaxLength(255)
   email: string;
 
-  @ApiProperty({ example: 'ChangeMe@12345!' })
+  @ApiProperty({ example: 'A-long-unique-passphrase' })
   @IsString()
   @IsNotEmpty()
   @MaxLength(128)
@@ -102,18 +104,18 @@ export class LoginDto {
 }
 
 export class ChangePasswordDto {
-  @ApiProperty({ example: 'ChangeMe@12345!' })
+  @ApiProperty({ example: 'A-long-unique-passphrase' })
   @IsString()
   @IsNotEmpty()
   @MaxLength(128)
   currentPassword: string;
 
   @ApiProperty({
-    example: '123456',
+    example: 'A-long-unique-passphrase',
     description: PASSWORD_POLICY_MESSAGE,
   })
   @IsString()
-  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
+  @MinLength(PASSWORD_MIN_LENGTH, { message: PASSWORD_POLICY_MESSAGE })
   @MaxLength(128)
   newPassword: string;
 }
@@ -132,11 +134,11 @@ export class ResetPasswordDto {
   token: string;
 
   @ApiProperty({
-    example: '123456',
+    example: 'Correct-Horse-Battery-Staple',
     description: PASSWORD_POLICY_MESSAGE,
   })
   @IsString()
-  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
+  @MinLength(PASSWORD_MIN_LENGTH, { message: PASSWORD_POLICY_MESSAGE })
   @MaxLength(128)
   newPassword: string;
 }

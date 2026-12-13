@@ -13,9 +13,9 @@ async function seedAdmin() {
   const password = process.env.SEED_ADMIN_PASSWORD;
   const fullName = process.env.SEED_ADMIN_NAME ?? 'Super Admin';
 
-  if (!password || password.length < 6) {
+  if (!password || password.length < 12) {
     throw new Error(
-      'SEED_ADMIN_PASSWORD must be set in environment and be at least 6 characters long.',
+      'SEED_ADMIN_PASSWORD must be set in environment and be at least 12 characters long.',
     );
   }
 

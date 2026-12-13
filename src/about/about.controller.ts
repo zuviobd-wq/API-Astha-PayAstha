@@ -49,7 +49,7 @@ export class AboutController {
 
   @Put('admin/about')
   @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
-  @RequirePermissions('dashboard.view')
+  @RequirePermissions('settings.update')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Update public About page content' })
   async updateAdminAbout(
@@ -70,7 +70,7 @@ export class AboutController {
 
   @Post('admin/about/reset')
   @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
-  @RequirePermissions('dashboard.view')
+  @RequirePermissions('settings.update')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Reset public About page content to defaults' })
   async resetAdminAbout(

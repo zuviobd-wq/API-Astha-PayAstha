@@ -220,7 +220,7 @@ export class MfsCommissionsController {
   @ApiSecurity('csrf')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('attachment', {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fieldSize: 10 * 1024, fields: 30, parts: 32 },
     fileFilter: (_request, file, callback) => {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
         callback(new BadRequestException('Attachment must be PNG, JPG, or WEBP.'), false);
@@ -439,7 +439,7 @@ export class MfsCommissionsController {
   @ApiSecurity('csrf')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('attachment', {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fieldSize: 10 * 1024, fields: 30, parts: 32 },
     fileFilter: (_request, file, callback) => {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
         callback(new BadRequestException('Payment screenshot must be PNG, JPG, or WEBP.'), false);
@@ -620,7 +620,7 @@ export class MfsCommissionsController {
   @ApiSecurity('csrf')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('attachment', {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fieldSize: 10 * 1024, fields: 30, parts: 32 },
     fileFilter: (_request, file, callback) => {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
         callback(new BadRequestException('Attachment must be PNG, JPG, or WEBP.'), false);
@@ -679,7 +679,7 @@ export class MfsCommissionsController {
   @ApiSecurity('csrf')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('attachment', {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fieldSize: 10 * 1024, fields: 30, parts: 32 },
     fileFilter: (_request, file, callback) => {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
         callback(new BadRequestException('Attachment must be PNG, JPG, or WEBP.'), false);

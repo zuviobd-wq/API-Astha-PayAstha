@@ -15,6 +15,7 @@ import type {
   AuthenticatedUser,
   JwtAccessPayload,
 } from '../common/interfaces/authenticated-user.interface.js';
+import { getJwtSecret } from '../common/utils/jwt-secret.util.js';
 import { MfsCommissionsService } from './mfs-commissions.service.js';
 
 type ChatSocket = Socket & {
@@ -63,7 +64,8 @@ export class MfsTransactionChatGateway implements OnGatewayConnection {
       }
 
       const payload = await this.jwtService.verifyAsync<JwtAccessPayload>(token, {
-        secret: this.configService.getOrThrow<string>('JWT_ACCESS_SECRET'),
+        secret: getJwtSecret(this.configService, 'JWT_ACCESS_SECRET'),
+        algorithms: ['HS256'],
       });
       client.data.user = await this.accessStrategy.validate(payload);
       if (

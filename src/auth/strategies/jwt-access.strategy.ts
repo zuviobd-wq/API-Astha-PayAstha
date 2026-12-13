@@ -12,6 +12,7 @@ import type {
 } from '../../common/interfaces/authenticated-user.interface.js';
 import { PermissionsService } from '../../permissions/permissions.service.js';
 import { SessionsService } from '../../sessions/sessions.service.js';
+import { getJwtSecret } from '../../common/utils/jwt-secret.util.js';
 import { User } from '../../users/entities/user.entity.js';
 
 function extractAccessToken(req: Request): string | null {
@@ -31,11 +32,12 @@ export class JwtAccessStrategy extends PassportStrategy(Strategy, 'jwt') {
     private readonly permissionsService: PermissionsService,
     private readonly sessionsService: SessionsService,
   ) {
-    const secret = configService.getOrThrow<string>('JWT_ACCESS_SECRET');
+    const secret = getJwtSecret(configService, 'JWT_ACCESS_SECRET');
     super({
       jwtFromRequest: extractAccessToken,
       ignoreExpiration: false,
       secretOrKey: secret,
+      algorithms: ['HS256'],
     });
   }
 

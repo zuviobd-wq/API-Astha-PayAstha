@@ -25,7 +25,7 @@ export class ContactInquiriesController {
   }
 
   @Get()
-  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @Roles(RoleName.ADMIN)
   @RequirePermissions('dashboard.view')
   @ApiOperation({ summary: 'List contact inquiries (ADMIN only)' })
   async findAll(@Query('page') page?: string, @Query('limit') limit?: string) {

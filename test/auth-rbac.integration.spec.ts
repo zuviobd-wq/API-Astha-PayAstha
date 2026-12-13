@@ -27,6 +27,9 @@ import { SessionsService } from '../src/sessions/sessions.service.js';
 import { User } from '../src/users/entities/user.entity.js';
 import { InvestmentPlan } from '../src/investment-plans/entities/investment-plan.entity.js';
 
+const TEST_ACCESS_SECRET = 'test-access-secret-0123456789abcdef';
+const TEST_REFRESH_SECRET = 'test-refresh-secret-0123456789abcdef';
+
 describe('Auth & RBAC HTTP Integration', () => {
   let app: INestApplication;
   let jwtService: JwtService;
@@ -65,8 +68,8 @@ describe('Auth & RBAC HTTP Integration', () => {
           ignoreEnvFile: true,
           load: [
             () => ({
-              JWT_ACCESS_SECRET: 'test-access-secret-123456',
-              JWT_REFRESH_SECRET: 'test-refresh-secret-123456',
+              JWT_ACCESS_SECRET: TEST_ACCESS_SECRET,
+              JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
               JWT_ACCESS_EXPIRES_IN: '15m',
               JWT_REFRESH_EXPIRES_IN: '7d',
             }),
@@ -182,7 +185,7 @@ describe('Auth & RBAC HTTP Integration', () => {
   it('returns 401 when access token is expired', async () => {
     const expiredToken = await jwtService.signAsync(
       { sub: 2, sid: 'sid-1', type: 'access' },
-      { secret: 'test-access-secret-123456', expiresIn: -10 },
+      { secret: TEST_ACCESS_SECRET, expiresIn: -10 },
     );
 
     await request(app.getHttpServer())
@@ -194,7 +197,7 @@ describe('Auth & RBAC HTTP Integration', () => {
   it('allows EMPLOYEE to access assigned page but returns 403 for unassigned resource', async () => {
     const empToken = await jwtService.signAsync(
       { sub: 2, sid: 'sid-1', type: 'access' },
-      { secret: 'test-access-secret-123456', expiresIn: 900 },
+      { secret: TEST_ACCESS_SECRET, expiresIn: 900 },
     );
 
     await request(app.getHttpServer())
@@ -222,7 +225,7 @@ describe('Auth & RBAC HTTP Integration', () => {
   it('immediately blocks access when permission is revoked without re-issuing JWT', async () => {
     const empToken = await jwtService.signAsync(
       { sub: 2, sid: 'sid-1', type: 'access' },
-      { secret: 'test-access-secret-123456', expiresIn: 900 },
+      { secret: TEST_ACCESS_SECRET, expiresIn: 900 },
     );
 
     await request(app.getHttpServer())
@@ -242,7 +245,7 @@ describe('Auth & RBAC HTTP Integration', () => {
   it('allows ADMIN unrestricted access to all protected resources', async () => {
     const adminToken = await jwtService.signAsync(
       { sub: 1, sid: 'sid-admin', type: 'access' },
-      { secret: 'test-access-secret-123456', expiresIn: 900 },
+      { secret: TEST_ACCESS_SECRET, expiresIn: 900 },
     );
 
     await request(app.getHttpServer())
@@ -254,7 +257,7 @@ describe('Auth & RBAC HTTP Integration', () => {
   it('rejects inactive users even with a valid JWT', async () => {
     const empToken = await jwtService.signAsync(
       { sub: 2, sid: 'sid-1', type: 'access' },
-      { secret: 'test-access-secret-123456', expiresIn: 900 },
+      { secret: TEST_ACCESS_SECRET, expiresIn: 900 },
     );
     currentUserStatus = UserStatus.INACTIVE;
 
@@ -267,7 +270,7 @@ describe('Auth & RBAC HTTP Integration', () => {
   it('authenticates via HTTP-only access_token cookie', async () => {
     const empToken = await jwtService.signAsync(
       { sub: 2, sid: 'sid-cookie', type: 'access' },
-      { secret: 'test-access-secret-123456', expiresIn: 900 },
+      { secret: TEST_ACCESS_SECRET, expiresIn: 900 },
     );
 
     await request(app.getHttpServer())

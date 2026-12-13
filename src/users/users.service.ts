@@ -605,11 +605,7 @@ export class UsersService {
     id: number,
     side: NidDocumentSide,
   ) {
-    const canViewNid =
-      actor.roleName === RoleName.ADMIN ||
-      (actor.roleName === RoleName.EMPLOYEE &&
-        actor.permissions.includes('users.view'));
-    if (!canViewNid) {
+    if (actor.roleName !== RoleName.ADMIN) {
       throw new ForbiddenException('You are not authorized to view NID images');
     }
 
@@ -796,6 +792,14 @@ export class UsersService {
       dto.customCashInRate !== undefined ||
       dto.customCashOutRate !== undefined
     ) {
+      if (
+        actor.roleName !== RoleName.ADMIN &&
+        !actor.permissions.includes('commissions.manage')
+      ) {
+        throw new ForbiddenException(
+          'You are not authorized to change agent commission rates',
+        );
+      }
       const targetRole = dto.role ?? (user.role.name as RoleName);
       if (![RoleName.AGENT, RoleName.STAR].includes(targetRole)) {
         throw new BadRequestException(

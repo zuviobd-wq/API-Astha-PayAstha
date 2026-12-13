@@ -8,7 +8,6 @@ import {
   IsOptional,
   IsInt,
   IsString,
-  Matches,
   MaxLength,
   MinLength,
   ValidateNested,
@@ -19,9 +18,9 @@ import { UserStatus } from '../../common/enums/user-status.enum.js';
 import { AgentCategory } from '../../common/enums/agent-category.enum.js';
 import { UserPermissionAssignmentItemDto } from '../../permissions/dto/assign-permissions.dto.js';
 
-export const PASSWORD_MIN_LENGTH = 6;
+export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_POLICY_MESSAGE =
-  'Password must be between 6 and 128 characters';
+  'Password must be between 12 and 128 characters';
 
 export class CreateUserDto {
   @ApiProperty({ example: 'Rahim Uddin' })
@@ -42,11 +41,11 @@ export class CreateUserDto {
   phone?: string;
 
   @ApiProperty({
-    example: '123456',
+    example: 'Correct-Horse-Battery-Staple',
     description: PASSWORD_POLICY_MESSAGE,
   })
   @IsString()
-  @MinLength(6, { message: PASSWORD_POLICY_MESSAGE })
+  @MinLength(PASSWORD_MIN_LENGTH, { message: PASSWORD_POLICY_MESSAGE })
   @MaxLength(128)
   password: string;
 

@@ -29,7 +29,7 @@ export class AgentPaymentAccountsController {
 
   @Post('agent/payment-accounts')
   @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('mfs_transactions.view')
+  @RequirePermissions('mfs_transactions.create')
   @ApiSecurity('csrf')
   async create(@CurrentUser() actor: AuthenticatedUser, @Body() dto: CreateAgentPaymentAccountDto, @Req() req: Request) {
     const data = await this.service.create(actor, dto, { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) });
@@ -38,7 +38,7 @@ export class AgentPaymentAccountsController {
 
   @Patch('agent/payment-accounts/:id')
   @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('mfs_transactions.view')
+  @RequirePermissions('mfs_transactions.create')
   @ApiSecurity('csrf')
   async update(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateAgentPaymentAccountDto, @Req() req: Request) {
     const data = await this.service.update(actor, id, dto, { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) });
@@ -47,7 +47,7 @@ export class AgentPaymentAccountsController {
 
   @Delete('agent/payment-accounts/:id')
   @Roles(RoleName.AGENT, RoleName.STAR)
-  @RequirePermissions('mfs_transactions.view')
+  @RequirePermissions('mfs_transactions.create')
   @ApiSecurity('csrf')
   async remove(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseIntPipe) id: number, @Req() req: Request) {
     const data = await this.service.remove(actor, id, { ipAddress: extractClientIp(req), userAgent: extractUserAgent(req) });

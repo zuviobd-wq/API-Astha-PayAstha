@@ -69,16 +69,22 @@ describe('MfsCommissionsService (Model B)', () => {
   });
 
   it('uses the deposit-inclusive stored balance once when calculating backend cash limits', async () => {
-    const makeAggregateQuery = (total: string) => {
+    const makeAggregateQuery = (result: Record<string, string>) => {
       const query = {
         where: vi.fn(() => query),
         andWhere: vi.fn(() => query),
         select: vi.fn(() => query),
-        getRawOne: vi.fn().mockResolvedValue({ total }),
+        addSelect: vi.fn(() => query),
+        setParameters: vi.fn(() => query),
+        getRawOne: vi.fn().mockResolvedValue(result),
       };
       return query;
     };
-    const transactionQueries = [makeAggregateQuery('300.00'), makeAggregateQuery('200.00')];
+    const transactionQueries = [
+      makeAggregateQuery({ cashInTotal: '1000.00', cashOutTotal: '0.00' }),
+      makeAggregateQuery({ total: '300.00' }),
+      makeAggregateQuery({ total: '200.00' }),
+    ];
     const manager = {
       getRepository: (entity: { name: string }) => {
         if (entity.name === 'AgentBalance') return { findOne: vi.fn().mockResolvedValue({ balance: '1000.00' }) };
@@ -128,7 +134,6 @@ describe('MfsCommissionsService (Model B)', () => {
     expect(limits.availableBalance).toBe('1000.00');
     expect(limits.maximumCashInAmount).toBe('18700.00');
     expect(limits.maximumCashOutAmount).toBe('800.00');
-    expect(limits).not.toHaveProperty('securityDepositAmount');
   });
 
   it('requires private proof before approving an admin cash operation request', async () => {
@@ -189,8 +194,10 @@ describe('MfsCommissionsService (Model B)', () => {
               where: vi.fn(() => chain),
               andWhere: vi.fn(() => chain),
               select: vi.fn(() => chain),
+              addSelect: vi.fn(() => chain),
+              setParameters: vi.fn(() => chain),
               getCount: vi.fn().mockResolvedValue(0),
-              getRawOne: vi.fn().mockResolvedValue({ total: '0' }),
+              getRawOne: vi.fn().mockResolvedValue({ total: '0', cashInTotal: '0', cashOutTotal: '0' }),
             };
             return chain;
           };
@@ -257,8 +264,14 @@ describe('MfsCommissionsService (Model B)', () => {
         where: vi.fn(() => chain),
         andWhere: vi.fn(() => chain),
         select: vi.fn(() => chain),
+        addSelect: vi.fn(() => chain),
+        setParameters: vi.fn(() => chain),
         getCount: vi.fn().mockResolvedValue(0),
-        getRawOne: vi.fn().mockResolvedValue({ total: '0' }),
+        getRawOne: vi.fn().mockResolvedValue({
+          total: '0',
+          cashInTotal: '1000.00',
+          cashOutTotal: '0.00',
+        }),
       };
       return chain;
     };
@@ -300,8 +313,8 @@ describe('MfsCommissionsService (Model B)', () => {
       categoryId: 4,
       amount: 19001,
       idempotencyKey: 'cash-in-over-limit',
-    }, meta)).rejects.toThrow('Maximum cash-in: ৳19000.00');
-    expect(mfsTransactions.save).toHaveBeenCalledOnce();
+    }, meta)).rejects.toThrow("remaining security-deposit Cash-in limit of ৳19000.00");
+    expect(mfsTransactions.save).not.toHaveBeenCalled();
   });
 
   it('acknowledges an admin operation without applying another balance change', async () => {
@@ -832,8 +845,10 @@ describe('MfsCommissionsService (Model B)', () => {
         where: vi.fn(() => chain),
         andWhere: vi.fn(() => chain),
         select: vi.fn(() => chain),
+        addSelect: vi.fn(() => chain),
+        setParameters: vi.fn(() => chain),
         getCount: vi.fn().mockResolvedValue(0),
-        getRawOne: vi.fn().mockResolvedValue({ total: '0' }),
+        getRawOne: vi.fn().mockResolvedValue({ total: '0', cashInTotal: '10000', cashOutTotal: '0' }),
       };
       return chain;
     };

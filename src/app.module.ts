@@ -53,7 +53,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         synchronize: false,
         ssl:
           config.get<string>('DATABASE_SSL') === 'true'
-            ? { rejectUnauthorized: false }
+            ? { rejectUnauthorized: true }
             : false,
         extra: {
           max: Number(config.get<string>('DATABASE_POOL_MAX', '20')),

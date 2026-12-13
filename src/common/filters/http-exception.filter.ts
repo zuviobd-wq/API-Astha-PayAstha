@@ -33,8 +33,7 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
       }
     } else if (exception instanceof Error) {
       this.logger.error(
-        `Unhandled error on ${request.method} ${request.url}: ${exception.message}`,
-        exception.stack,
+        `Unhandled ${exception.name} on ${request.method} ${request.path}`,
       );
     }
 
@@ -44,7 +43,7 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
       error,
       message,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: request.path,
     });
   }
 }

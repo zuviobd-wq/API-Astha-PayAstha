@@ -1,7 +1,10 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, MoreThan, Repository } from 'typeorm';
-import { RedisCacheService } from '../redis/redis-cache.service.js';
 import { RefreshSession } from './entities/refresh-session.entity.js';
 
 export interface CreateSessionInput {
@@ -20,12 +23,7 @@ export class SessionsService {
     @InjectRepository(RefreshSession)
     private readonly sessionRepo: Repository<RefreshSession>,
     private readonly dataSource: DataSource,
-    private readonly redisCache: RedisCacheService,
   ) {}
-
-  private sessionActiveCacheKey(sessionId: string): string {
-    return `session:active:${sessionId}`;
-  }
 
   async createSession(input: CreateSessionInput): Promise<RefreshSession> {
     const session = this.sessionRepo.create({
@@ -38,9 +36,7 @@ export class SessionsService {
       expiresAt: input.expiresAt,
       lastUsedAt: new Date(),
     });
-    const saved = await this.sessionRepo.save(session);
-    await this.redisCache.set(this.sessionActiveCacheKey(input.sessionId), true);
-    return saved;
+    return this.sessionRepo.save(session);
   }
 
   async findBySessionId(sessionId: string): Promise<RefreshSession | null> {
@@ -48,12 +44,6 @@ export class SessionsService {
   }
 
   async isSessionActive(sessionId: string): Promise<boolean> {
-    const cacheKey = this.sessionActiveCacheKey(sessionId);
-    const cached = await this.redisCache.get<boolean>(cacheKey);
-    if (cached === true) {
-      return true;
-    }
-
     const count = await this.sessionRepo.count({
       where: {
         sessionId,
@@ -61,27 +51,33 @@ export class SessionsService {
         expiresAt: MoreThan(new Date()),
       },
     });
-    const active = count > 0;
-    if (active) {
-      await this.redisCache.set(cacheKey, true);
-    }
-    return active;
+    return count > 0;
   }
 
   async rotateSession(
     oldSessionId: string,
+    expectedTokenHash: string,
     nextSession: CreateSessionInput,
   ): Promise<RefreshSession> {
     const saved = await this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(RefreshSession);
-      await repo.update(
-        { sessionId: oldSessionId, revokedAt: IsNull() },
+      const now = new Date();
+      const consumed = await repo.update(
         {
-          revokedAt: new Date(),
-          lastUsedAt: new Date(),
+          sessionId: oldSessionId,
+          tokenHash: expectedTokenHash,
+          revokedAt: IsNull(),
+          expiresAt: MoreThan(now),
+        },
+        {
+          revokedAt: now,
+          lastUsedAt: now,
           replacedBySessionId: nextSession.sessionId,
         },
       );
+      if (consumed.affected !== 1) {
+        throw new ConflictException('Refresh session was already consumed');
+      }
 
       const created = repo.create({
         userId: nextSession.userId,
@@ -96,14 +92,6 @@ export class SessionsService {
       return repo.save(created);
     });
 
-    await Promise.all([
-      this.redisCache.del(this.sessionActiveCacheKey(oldSessionId)),
-      this.redisCache.set(
-        this.sessionActiveCacheKey(nextSession.sessionId),
-        true,
-      ),
-    ]);
-
     return saved;
   }
 
@@ -112,23 +100,13 @@ export class SessionsService {
       { sessionId, revokedAt: IsNull() },
       { revokedAt: new Date() },
     );
-    await this.redisCache.del(this.sessionActiveCacheKey(sessionId));
   }
 
   async revokeAllUserSessions(userId: number): Promise<void> {
-    const activeSessions = await this.sessionRepo.find({
-      where: { userId, revokedAt: IsNull() },
-      select: ['sessionId'],
-    });
     await this.sessionRepo.update(
       { userId, revokedAt: IsNull() },
       { revokedAt: new Date() },
     );
-    if (activeSessions.length > 0) {
-      await this.redisCache.del(
-        ...activeSessions.map((s) => this.sessionActiveCacheKey(s.sessionId)),
-      );
-    }
   }
 
   async getUserActiveSessions(userId: number) {
@@ -161,6 +139,5 @@ export class SessionsService {
     }
     session.revokedAt = new Date();
     await this.sessionRepo.save(session);
-    await this.redisCache.del(this.sessionActiveCacheKey(sessionId));
   }
 }

@@ -34,7 +34,7 @@ const requiredFields = {
   fullDescription: 'Full description',
   minAmount: 100,
   maxAmount: 50000,
-  securityDepositAmount: 0,
+  securityDepositAmount: 100,
 };
 
 describe('InvestmentPlansService commission rules', () => {

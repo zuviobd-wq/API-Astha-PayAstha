@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -27,6 +26,7 @@ import {
   timingSafeEqualHex,
 } from '../common/utils/request-metadata.util.js';
 import { parseNidDocuments } from '../common/utils/nid-document.util.js';
+import { getJwtSecret } from '../common/utils/jwt-secret.util.js';
 import type { UploadedNidDocuments } from '../common/interceptors/nid-document-upload.interceptor.js';
 import {
   PermissionsService,
@@ -36,6 +36,7 @@ import { SessionsService } from '../sessions/sessions.service.js';
 import { Role } from '../roles/entities/role.entity.js';
 import { Permission } from '../permissions/entities/permission.entity.js';
 import { UserPermission } from '../permissions/entities/user-permission.entity.js';
+import { RefreshSession } from '../sessions/entities/refresh-session.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
@@ -90,11 +91,11 @@ export class AuthService {
   ) {}
 
   private get accessSecret(): string {
-    return this.configService.getOrThrow<string>('JWT_ACCESS_SECRET');
+    return getJwtSecret(this.configService, 'JWT_ACCESS_SECRET');
   }
 
   private get refreshSecret(): string {
-    return this.configService.getOrThrow<string>('JWT_REFRESH_SECRET');
+    return getJwtSecret(this.configService, 'JWT_REFRESH_SECRET');
   }
 
   private get accessTtlMs(): number {
@@ -238,9 +239,7 @@ export class AuthService {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      throw new ForbiddenException(
-        'Account is temporarily locked due to too many failed login attempts. Try again later.',
-      );
+      throw new UnauthorizedException('Invalid email or password');
     }
 
     if (user.status !== UserStatus.ACTIVE) {
@@ -253,9 +252,7 @@ export class AuthService {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      throw new UnauthorizedException(
-        'Account is inactive or suspended. Contact an administrator.',
-      );
+      throw new UnauthorizedException('Invalid email or password');
     }
 
     const isPasswordValid = await argon2.verify(user.password, password);
@@ -302,10 +299,12 @@ export class AuthService {
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(accessPayload, {
         secret: this.accessSecret,
+        algorithm: 'HS256',
         expiresIn: Math.floor(this.accessTtlMs / 1000),
       }),
       this.jwtService.signAsync(refreshPayload, {
         secret: this.refreshSecret,
+        algorithm: 'HS256',
         expiresIn: Math.floor(this.refreshTtlMs / 1000),
       }),
     ]);
@@ -549,15 +548,36 @@ export class AuthService {
     );
     const newHash = hashToken(refreshToken, this.refreshSecret);
 
-    await this.sessionsService.rotateSession(session.sessionId, {
-      userId: user.id,
-      sessionId: newSessionId,
-      tokenHash: newHash,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      deviceInfo: extractDeviceInfo(meta.userAgent),
-      expiresAt: new Date(Date.now() + this.refreshTtlMs),
-    });
+    try {
+      await this.sessionsService.rotateSession(session.sessionId, incomingHash, {
+        userId: user.id,
+        sessionId: newSessionId,
+        tokenHash: newHash,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        deviceInfo: extractDeviceInfo(meta.userAgent),
+        expiresAt: new Date(Date.now() + this.refreshTtlMs),
+      });
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
+
+      // A competing request consumed this token after our initial read. Treat it
+      // as refresh-token reuse and revoke the winning replacement as well.
+      await this.sessionsService.revokeAllUserSessions(user.id);
+      this.clearAuthCookies(res);
+      await this.auditLogsService.record({
+        actorUserId: user.id,
+        targetUserId: user.id,
+        action: 'REFRESH_TOKEN_REUSE_DETECTED',
+        module: 'auth',
+        description: `Detected concurrent refresh token reuse for session ${session.sessionId}; revoked all user sessions`,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new UnauthorizedException(
+        'Refresh token reuse detected. All sessions have been revoked.',
+      );
+    }
 
     const csrfToken = this.setAuthCookies(res, accessToken, refreshToken);
 
@@ -713,26 +733,51 @@ export class AuthService {
       throw new BadRequestException('Invalid or expired password reset token');
     }
 
-    const user = await this.userRepo.findOne({
-      where: { id: record.userId, deletedAt: IsNull() },
-    });
-    if (!user || user.status !== UserStatus.ACTIVE) {
-      throw new BadRequestException('Account is inactive or unavailable');
-    }
-
     const passwordHash = await hashPassword(newPassword);
-    await this.userRepo.update(user.id, {
-      password: passwordHash,
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-      updatedById: user.id,
-      updatedIp: meta.ipAddress,
-      updatedUserAgent: meta.userAgent,
-    });
+    const now = new Date();
+    const user = await this.userRepo.manager.transaction(async (manager) => {
+      const resetTokens = manager.getRepository(PasswordResetToken);
+      const claim = await resetTokens.update(
+        {
+          id: record.id,
+          usedAt: IsNull(),
+          expiresAt: MoreThan(now),
+        },
+        { usedAt: now },
+      );
+      if (claim.affected !== 1) {
+        throw new BadRequestException(
+          'Invalid or expired password reset token',
+        );
+      }
 
-    record.usedAt = new Date();
-    await this.resetTokenRepo.save(record);
-    await this.sessionsService.revokeAllUserSessions(user.id);
+      const users = manager.getRepository(User);
+      const targetUser = await users.findOne({
+        where: { id: record.userId, deletedAt: IsNull() },
+      });
+      if (!targetUser || targetUser.status !== UserStatus.ACTIVE) {
+        throw new BadRequestException('Account is inactive or unavailable');
+      }
+
+      await users.update(targetUser.id, {
+        password: passwordHash,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        updatedById: targetUser.id,
+        updatedIp: meta.ipAddress,
+        updatedUserAgent: meta.userAgent,
+      });
+      await resetTokens.update(
+        { userId: targetUser.id, usedAt: IsNull() },
+        { usedAt: now },
+      );
+      await manager.getRepository(RefreshSession).update(
+        { userId: targetUser.id, revokedAt: IsNull() },
+        { revokedAt: now },
+      );
+
+      return targetUser;
+    });
 
     await this.auditLogsService.record({
       actorUserId: user.id,

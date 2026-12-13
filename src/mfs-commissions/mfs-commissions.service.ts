@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
 import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
@@ -593,6 +592,29 @@ export class MfsCommissionsService {
         if (!category) throw new BadRequestException('Selected category is not published');
         this.assertAgentCategory(agent, category);
         const amount = toDecimal(dto.amount);
+
+        const securityDepositLimit =
+          agent.securityDepositApprovedAt && agent.securityDepositAmount
+            ? toDecimal(agent.securityDepositAmount)
+            : new Decimal(0);
+        const heldAdminCashIn = await this.getAdminCashOperationHeldBalance(
+          manager,
+          agentId,
+        );
+        if (!agent.securityDepositApprovedAt || securityDepositLimit.lte(0)) {
+          throw new BadRequestException(
+            'Agent must have an approved security deposit before receiving a Cash-in.',
+          );
+        }
+        const maximumCashIn = Decimal.max(
+          0,
+          securityDepositLimit.minus(heldAdminCashIn),
+        );
+        if (amount.gt(maximumCashIn)) {
+          throw new BadRequestException(
+            `Amount exceeds the agent's remaining security-deposit Cash-in limit of ৳${formatMoney(maximumCashIn)}.`,
+          );
+        }
 
         const commissionRate = agent.agentCategory === AgentCategory.B
           ? (agent.customCashInRate ?? category.cashInRate)

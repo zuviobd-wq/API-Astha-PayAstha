@@ -6,7 +6,7 @@ export default new DataSource({
   url: process.env.DATABASE_URL,
   ssl:
     process.env.DATABASE_SSL === 'true'
-      ? { rejectUnauthorized: false }
+      ? { rejectUnauthorized: true }
       : false,
   entities: ['src/**/*.entity.ts'],
   migrations: ['src/database/migrations/*.ts'],

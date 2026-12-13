@@ -24,7 +24,13 @@ export const NidDocumentUploadInterceptor = FileFieldsInterceptor(
     { name: 'nidBackImage', maxCount: 1 },
   ],
   {
-    limits: { fileSize: 5 * 1024 * 1024, files: 2 },
+    limits: {
+      fileSize: 5 * 1024 * 1024,
+      files: 2,
+      fieldSize: 10 * 1024,
+      fields: 30,
+      parts: 32,
+    },
     fileFilter: (_request, file, callback) => {
       if (!allowedMimeTypes.has(file.mimetype)) {
         callback(
