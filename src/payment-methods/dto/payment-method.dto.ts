@@ -7,14 +7,15 @@ import {
   MaxLength,
 } from 'class-validator';
 import {
-  PaymentMethodType,
   PlanStatus,
 } from '../../common/enums/investment.enum.js';
 
 export class CreatePaymentMethodDto {
-  @ApiProperty({ enum: PaymentMethodType, example: PaymentMethodType.BKASH })
-  @IsEnum(PaymentMethodType)
-  methodName: PaymentMethodType;
+  @ApiProperty({ example: 'bKash' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50)
+  methodName: string;
 
   @ApiProperty({ example: 'Sky Payment Ltd' })
   @IsString()
@@ -46,10 +47,10 @@ export class CreatePaymentMethodDto {
   @MaxLength(150)
   branchName?: string;
 
-  @ApiProperty({ example: 'Send money using reference and submit TrxID.' })
+  @ApiPropertyOptional({ example: 'Send money using reference and submit TrxID.' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  instructions: string;
+  instructions?: string;
 
   @ApiPropertyOptional({ example: 'https://cdn.example.com/qr.png' })
   @IsOptional()
@@ -64,10 +65,11 @@ export class CreatePaymentMethodDto {
 }
 
 export class UpdatePaymentMethodDto {
-  @ApiPropertyOptional({ enum: PaymentMethodType })
+  @ApiPropertyOptional({ example: 'bKash' })
   @IsOptional()
-  @IsEnum(PaymentMethodType)
-  methodName?: PaymentMethodType;
+  @IsString()
+  @MaxLength(50)
+  methodName?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

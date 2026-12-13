@@ -45,9 +45,14 @@ export class PaymentMethodsService {
   ): Promise<PaymentMethod> {
     const entity = this.paymentMethodRepo.create({
       ...dto,
-      bankName: dto.bankName ?? null,
-      branchName: dto.branchName ?? null,
-      qrCodeUrl: dto.qrCodeUrl ?? null,
+      methodName: dto.methodName.trim(),
+      accountHolderName: dto.accountHolderName.trim(),
+      accountNumber: dto.accountNumber.trim(),
+      accountType: dto.accountType.trim(),
+      bankName: dto.bankName?.trim() || null,
+      branchName: dto.branchName?.trim() || null,
+      instructions: dto.instructions?.trim() ?? '',
+      qrCodeUrl: dto.qrCodeUrl?.trim() || null,
       status: dto.status ?? PlanStatus.ACTIVE,
       createdById: actor.id,
       updatedById: actor.id,
