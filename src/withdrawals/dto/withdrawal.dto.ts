@@ -27,6 +27,7 @@ export class CreateWithdrawalDto {
   @ApiProperty({ example: '01711000000 (Personal)' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(500)
   accountDetails: string;
 
   @ApiPropertyOptional({

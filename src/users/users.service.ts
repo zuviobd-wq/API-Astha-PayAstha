@@ -17,6 +17,7 @@ import {
   type UploadedNidDocuments,
 } from '../common/interceptors/nid-document-upload.interceptor.js';
 import { parseNidDocuments } from '../common/utils/nid-document.util.js';
+import { formatMoney } from '../common/utils/decimal.util.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { Permission } from '../permissions/entities/permission.entity.js';
 import { UserPermission } from '../permissions/entities/user-permission.entity.js';
@@ -63,7 +64,42 @@ export class UsersService {
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
-  private formatPublicUser(user: User, permissions: string[]) {
+  private async resolveCategoryForUsers(categoryIds: Array<number | null | undefined>) {
+    const uniqueIds = Array.from(
+      new Set(
+        categoryIds.filter((id): id is number => typeof id === 'number' && id > 0),
+      ),
+    );
+    const map = new Map<number, InvestmentPlan>();
+    if (
+      uniqueIds.length === 0 ||
+      typeof this.dataSource?.getRepository !== 'function'
+    ) {
+      return map;
+    }
+    const categories = await this.dataSource
+      .getRepository(InvestmentPlan)
+      .find({ where: { id: In(uniqueIds) } });
+    for (const category of categories) {
+      map.set(category.id, category);
+    }
+    return map;
+  }
+
+  private formatPublicUser(
+    user: User,
+    permissions: string[],
+    category?: InvestmentPlan | null,
+  ) {
+    const isCatA = user.agentCategory === AgentCategory.A;
+    const isCatB = user.agentCategory === AgentCategory.B;
+    const categoryDaily = category?.dailyCommissionRate ?? null;
+    const categoryCashIn = category?.cashInRate ?? null;
+    const categoryCashOut = category?.cashOutRate ?? null;
+    const customDaily = user.customDailyCommissionRate ?? null;
+    const customCashIn = user.customCashInRate ?? null;
+    const customCashOut = user.customCashOutRate ?? null;
+
     return {
       id: user.id,
       fullName: user.fullName,
@@ -76,6 +112,26 @@ export class UsersService {
       businessName: user.businessName ?? null,
       agentCategory: user.agentCategory ?? null,
       agentCategoryId: user.agentCategoryId ?? null,
+      agentCategoryName: category?.name ?? null,
+      customDailyCommissionRate: customDaily,
+      customCashInRate: customCashIn,
+      customCashOutRate: customCashOut,
+      categoryDailyCommissionRate: categoryDaily,
+      categoryCashInRate: categoryCashIn,
+      categoryCashOutRate: categoryCashOut,
+      effectiveDailyCommissionRate: isCatA
+        ? (customDaily ?? categoryDaily)
+        : null,
+      effectiveCashInRate: isCatB
+        ? (customCashIn ?? categoryCashIn)
+        : isCatA
+          ? '0.00'
+          : null,
+      effectiveCashOutRate: isCatB
+        ? (customCashOut ?? categoryCashOut)
+        : isCatA
+          ? '0.00'
+          : null,
       securityDepositAmount: user.securityDepositAmount ?? null,
       securityDepositApprovedAt: user.securityDepositApprovedAt ?? null,
       address: user.address ?? null,
@@ -115,13 +171,20 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const permissions = await this.permissionsService.getEffectivePermissionKeys(
-      user.id,
-      user.roleId,
-      user.role.name,
-    );
+    const [permissions, categoryMap] = await Promise.all([
+      this.permissionsService.getEffectivePermissionKeys(
+        user.id,
+        user.roleId,
+        user.role.name,
+      ),
+      this.resolveCategoryForUsers([user.agentCategoryId]),
+    ]);
 
-    return this.formatPublicUser(user, permissions);
+    return this.formatPublicUser(
+      user,
+      permissions,
+      user.agentCategoryId ? categoryMap.get(user.agentCategoryId) ?? null : null,
+    );
   }
 
   async updateMyProfile(
@@ -154,26 +217,32 @@ export class UsersService {
       user.fullName = trimmed;
     }
 
-    if (dto.phone !== undefined && dto.phone !== user.phone) {
-      const normalizedPhone = dto.phone ? dto.phone.trim() : null;
-      if (normalizedPhone !== null) {
-        const existingPhone = await this.userRepo.findOne({
-          where: { phone: normalizedPhone },
-          withDeleted: true,
-        });
-        if (existingPhone && existingPhone.id !== user.id) {
-          throw new ConflictException('Phone number is already in use');
+    if (dto.phone !== undefined) {
+      const normalizedPhone = dto.phone?.trim() || null;
+      if (normalizedPhone !== user.phone) {
+        if (normalizedPhone !== null) {
+          const existingPhone = await this.userRepo.findOne({
+            where: { phone: normalizedPhone },
+            withDeleted: true,
+          });
+          if (existingPhone && existingPhone.id !== user.id) {
+            throw new ConflictException('Phone number is already in use');
+          }
         }
+        user.phone = normalizedPhone;
       }
-      user.phone = normalizedPhone;
     }
 
     if (dto.profileImage !== undefined) {
-      user.profileImage = dto.profileImage ? dto.profileImage.trim() : null;
+      const normalizedImage = dto.profileImage?.trim() || null;
+      if (normalizedImage && !/^(https?:\/\/|\/)/i.test(normalizedImage)) {
+        throw new BadRequestException('Profile image must be a valid HTTP(S) URL or path');
+      }
+      user.profileImage = normalizedImage;
     }
 
     if (dto.nidNumber !== undefined) {
-      const normalizedNid = dto.nidNumber ? dto.nidNumber.trim() : null;
+      const normalizedNid = dto.nidNumber?.trim() || null;
       if (normalizedNid && normalizedNid !== user.nidNumber) {
         const existingNid = await this.userRepo.findOne({
           where: { nidNumber: normalizedNid },
@@ -187,18 +256,28 @@ export class UsersService {
     }
 
     if (dto.businessName !== undefined) {
-      user.businessName = dto.businessName ? dto.businessName.trim() : null;
+      user.businessName = dto.businessName?.trim() || null;
     }
 
     if (dto.address !== undefined) {
-      user.address = dto.address ? dto.address.trim() : null;
+      user.address = dto.address?.trim() || null;
     }
 
     user.updatedById = actor.id;
     user.updatedIp = meta.ipAddress;
     user.updatedUserAgent = meta.userAgent;
 
-    await this.userRepo.save(user);
+    try {
+      await this.userRepo.save(user);
+    } catch (error) {
+      const code =
+        (error as { code?: string; driverError?: { code?: string } })?.code ??
+        (error as { driverError?: { code?: string } })?.driverError?.code;
+      if (code === '23505') {
+        throw new ConflictException('Phone number or NID number is already in use');
+      }
+      throw error;
+    }
 
     await this.auditLogsService.record({
       actorUserId: actor.id,
@@ -413,6 +492,11 @@ export class UsersService {
       .skip((page - 1) * limit)
       .take(limit);
 
+    // Agents / STAR accounts must never list other users under any circumstance.
+    if (actor.roleName === RoleName.AGENT || actor.roleName === RoleName.STAR) {
+      throw new ForbiddenException('You do not have permission to view other users');
+    }
+
     // Non-admin users can only view EMPLOYEE (with employees.view) or AGENT/STAR (EMPLOYEE with users.view)
     if (actor.roleName !== RoleName.ADMIN) {
       const actorPerms = new Set(actor.permissions);
@@ -443,6 +527,9 @@ export class UsersService {
     }
 
     const [users, total] = await qb.getManyAndCount();
+    const categoryMap = await this.resolveCategoryForUsers(
+      users.map((u) => u.agentCategoryId),
+    );
     const items = await Promise.all(
       users.map(async (u) => {
         const perms = await this.permissionsService.getEffectivePermissionKeys(
@@ -450,7 +537,11 @@ export class UsersService {
           u.roleId,
           u.role.name,
         );
-        return this.formatPublicUser(u, perms);
+        return this.formatPublicUser(
+          u,
+          perms,
+          u.agentCategoryId ? categoryMap.get(u.agentCategoryId) ?? null : null,
+        );
       }),
     );
 
@@ -474,6 +565,13 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
+    if (
+      (actor.roleName === RoleName.AGENT || actor.roleName === RoleName.STAR) &&
+      actor.id !== user.id
+    ) {
+      throw new ForbiddenException('You are not authorized to view another user');
+    }
+
     if (actor.roleName !== RoleName.ADMIN && actor.id !== user.id) {
       const actorPerms = new Set(actor.permissions);
       const canViewEmployee =
@@ -487,12 +585,19 @@ export class UsersService {
       }
     }
 
-    const permissions = await this.permissionsService.getEffectivePermissionKeys(
-      user.id,
-      user.roleId,
-      user.role.name,
+    const [permissions, categoryMap] = await Promise.all([
+      this.permissionsService.getEffectivePermissionKeys(
+        user.id,
+        user.roleId,
+        user.role.name,
+      ),
+      this.resolveCategoryForUsers([user.agentCategoryId]),
+    ]);
+    return this.formatPublicUser(
+      user,
+      permissions,
+      user.agentCategoryId ? categoryMap.get(user.agentCategoryId) ?? null : null,
     );
-    return this.formatPublicUser(user, permissions);
   }
 
   async getNidDocument(
@@ -607,6 +712,9 @@ export class UsersService {
       phone: user.phone,
       role: user.role.name,
       agentCategory: user.agentCategory,
+      customDailyCommissionRate: user.customDailyCommissionRate ?? null,
+      customCashInRate: user.customCashInRate ?? null,
+      customCashOutRate: user.customCashOutRate ?? null,
     };
 
     if (dto.phone !== undefined && dto.phone !== user.phone) {
@@ -677,6 +785,40 @@ export class UsersService {
         user.agentCategoryId = category.id;
         user.securityDepositAmount = null;
         user.securityDepositApprovedAt = null;
+        user.customDailyCommissionRate = null;
+        user.customCashInRate = null;
+        user.customCashOutRate = null;
+      }
+    }
+
+    if (
+      dto.customDailyCommissionRate !== undefined ||
+      dto.customCashInRate !== undefined ||
+      dto.customCashOutRate !== undefined
+    ) {
+      const targetRole = dto.role ?? (user.role.name as RoleName);
+      if (![RoleName.AGENT, RoleName.STAR].includes(targetRole)) {
+        throw new BadRequestException(
+          'Only agents can have custom commission rates',
+        );
+      }
+      if (dto.customDailyCommissionRate !== undefined) {
+        user.customDailyCommissionRate =
+          dto.customDailyCommissionRate === null
+            ? null
+            : formatMoney(dto.customDailyCommissionRate);
+      }
+      if (dto.customCashInRate !== undefined) {
+        user.customCashInRate =
+          dto.customCashInRate === null
+            ? null
+            : formatMoney(dto.customCashInRate);
+      }
+      if (dto.customCashOutRate !== undefined) {
+        user.customCashOutRate =
+          dto.customCashOutRate === null
+            ? null
+            : formatMoney(dto.customCashOutRate);
       }
     }
 
@@ -714,6 +856,9 @@ export class UsersService {
         user.agentCategoryId = null;
         user.securityDepositAmount = null;
         user.securityDepositApprovedAt = null;
+        user.customDailyCommissionRate = null;
+        user.customCashInRate = null;
+        user.customCashOutRate = null;
       } else if (!user.agentCategory || !user.agentCategoryId) {
         throw new BadRequestException(
           'Select an active service category and agent category when assigning an agent role',
@@ -740,6 +885,9 @@ export class UsersService {
         phone: user.phone,
         role: user.role.name,
         agentCategory: user.agentCategory,
+        customDailyCommissionRate: user.customDailyCommissionRate ?? null,
+        customCashInRate: user.customCashInRate ?? null,
+        customCashOutRate: user.customCashOutRate ?? null,
       },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,

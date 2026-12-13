@@ -16,6 +16,7 @@ import type { UserPermissionAssignmentItemDto } from './dto/assign-permissions.d
 import { Permission } from './entities/permission.entity.js';
 import { RolePermission } from './entities/role-permission.entity.js';
 import { UserPermission } from './entities/user-permission.entity.js';
+import { PAGE_ACCESS_DEFINITIONS } from './page-access-catalog.js';
 
 export interface RequestMeta {
   ipAddress: string | null;
@@ -52,6 +53,49 @@ export class PermissionsService {
     return this.permissionRepo.find({
       order: { module: 'ASC', action: 'ASC', permissionKey: 'ASC' },
     });
+  }
+
+  async listPageAccessCatalog() {
+    const allPermissions = await this.listAll();
+    const byKey = new Map(
+      allPermissions.map((perm) => [perm.permissionKey, perm]),
+    );
+    const assignedKeys = new Set<string>();
+
+    const pages = PAGE_ACCESS_DEFINITIONS.map((def) => {
+      const permissions = def.permissionKeys
+        .map((key) => byKey.get(key))
+        .filter((perm): perm is Permission => Boolean(perm));
+      for (const perm of permissions) {
+        assignedKeys.add(perm.permissionKey);
+      }
+      return {
+        id: def.id,
+        label: def.label,
+        route: def.route,
+        group: def.group,
+        description: def.description,
+        permissionKeys: permissions.map((p) => p.permissionKey),
+        permissions,
+      };
+    }).filter((page) => page.permissions.length > 0);
+
+    const remaining = allPermissions.filter(
+      (perm) => !assignedKeys.has(perm.permissionKey),
+    );
+    if (remaining.length > 0) {
+      pages.push({
+        id: 'other_permissions',
+        label: 'Additional System Permissions',
+        route: '/dashboard',
+        group: 'Governance & Staff',
+        description: 'Additional backend permissions not tied to a single admin page.',
+        permissionKeys: remaining.map((p) => p.permissionKey),
+        permissions: remaining,
+      });
+    }
+
+    return pages;
   }
 
   /**
@@ -118,6 +162,14 @@ export class PermissionsService {
     });
     if (!targetUser) {
       throw new NotFoundException('User not found');
+    }
+
+    if (
+      actor &&
+      (actor.roleName === RoleName.AGENT || actor.roleName === RoleName.STAR) &&
+      actor.id !== targetUser.id
+    ) {
+      throw new ForbiddenException('You are not authorized to view this user permissions');
     }
 
     if (

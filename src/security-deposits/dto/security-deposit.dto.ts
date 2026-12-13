@@ -1,13 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsDateString, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateSecurityDepositPaymentDto {
   @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(999999999999.99) amount: number;
   @Type(() => Number) @IsInt() @Min(1) paymentMethodId: number;
-  @IsString() @MaxLength(100) senderAccountNumber: string;
-  @IsString() @MaxLength(120) transactionId: string;
+  @IsString() @IsNotEmpty() @MaxLength(100) senderAccountNumber: string;
+  @IsString() @IsNotEmpty() @MaxLength(120) transactionId: string;
   @IsDateString() paymentDate: string;
-  @IsString() @MaxLength(500) proofImageUrl: string;
+  @IsString() @IsNotEmpty() @MaxLength(500) @Matches(/^https?:\/\//i, { message: 'proofImageUrl must be a valid HTTP/HTTPS URL' }) proofImageUrl: string;
   @IsOptional() @IsString() @MaxLength(2000) notes?: string;
 }
 

@@ -51,6 +51,15 @@ export class WithdrawalsService {
       );
     }
 
+    const trimmedPaymentMethod = dto.paymentMethod.trim();
+    const trimmedAccountDetails = dto.accountDetails.trim();
+    if (!trimmedPaymentMethod) {
+      throw new BadRequestException('Payment method cannot be empty');
+    }
+    if (!trimmedAccountDetails) {
+      throw new BadRequestException('Account details cannot be empty');
+    }
+
     if (dto.idempotencyKey) {
       const existing = await this.withdrawalRepo.findOne({
         where: { idempotencyKey: dto.idempotencyKey },
@@ -68,66 +77,85 @@ export class WithdrawalsService {
     const requestAmount = toDecimal(dto.amount);
     const commissionModel = dto.commissionModel ?? CommissionModelType.FIXED;
 
-    const saved = await this.dataSource.transaction(async (manager) => {
-      const userRepo = manager.getRepository(User);
-      if (typeof userRepo?.createQueryBuilder === 'function') {
-        await userRepo
-          .createQueryBuilder('u')
+    let saved: Withdrawal;
+    try {
+      saved = await this.dataSource.transaction(async (manager) => {
+        const userRepo = manager.getRepository(User);
+        if (typeof userRepo?.createQueryBuilder === 'function') {
+          await userRepo
+            .createQueryBuilder('u')
+            .setLock('pessimistic_write')
+            .where('u.id = :id', { id: actor.id })
+            .getOne();
+        }
+        const ledgerRepo = manager.getRepository(CommissionLedger);
+        const wdRepo = manager.getRepository(Withdrawal);
+
+        const latestLedger = await ledgerRepo
+          .createQueryBuilder('cl')
           .setLock('pessimistic_write')
-          .where('u.id = :id', { id: actor.id })
+          .where('cl.agentId = :agentId', { agentId: actor.id })
+          .andWhere('cl.commissionModel = :model', { model: commissionModel })
+          .orderBy('cl.id', 'DESC')
           .getOne();
-      }
-      const ledgerRepo = manager.getRepository(CommissionLedger);
-      const wdRepo = manager.getRepository(Withdrawal);
 
-      const latestLedger = await ledgerRepo
-        .createQueryBuilder('cl')
-        .setLock('pessimistic_write')
-        .where('cl.agentId = :agentId', { agentId: actor.id })
-        .andWhere('cl.commissionModel = :model', { model: commissionModel })
-        .orderBy('cl.id', 'DESC')
-        .getOne();
+        const availableBalance = latestLedger
+          ? toDecimal(latestLedger.balanceAfter)
+          : new Decimal(0);
 
-      const availableBalance = latestLedger
-        ? toDecimal(latestLedger.balanceAfter)
-        : new Decimal(0);
+        if (requestAmount.gt(availableBalance)) {
+          throw new BadRequestException(
+            `Insufficient available ${commissionModel} commission balance (${formatMoney(availableBalance)})`,
+          );
+        }
 
-      if (requestAmount.gt(availableBalance)) {
-        throw new BadRequestException(
-          `Insufficient available ${commissionModel} commission balance (${formatMoney(availableBalance)})`,
+        const withdrawal = await wdRepo.save(
+          wdRepo.create({
+            agentId: actor.id,
+            commissionModel,
+            amount: formatMoney(requestAmount),
+            paymentMethod: trimmedPaymentMethod,
+            accountDetails: trimmedAccountDetails,
+            idempotencyKey: dto.idempotencyKey ?? null,
+            requestDate: now,
+            status: WithdrawalStatus.PENDING,
+          }),
         );
+
+        const nextBalance = availableBalance.minus(requestAmount);
+
+        await ledgerRepo.save(
+          ledgerRepo.create({
+            agentId: actor.id,
+            commissionModel,
+            entryType: LedgerEntryType.WITHDRAWAL_HOLD,
+            amount: formatMoney(requestAmount.negated()),
+            balanceAfter: formatMoney(nextBalance),
+            referenceType: 'WITHDRAWAL',
+            referenceId: withdrawal.id,
+            description: `Reserved ${formatMoney(requestAmount)} (${commissionModel}) for withdrawal request #${withdrawal.id}`,
+          }),
+        );
+
+        return withdrawal;
+      });
+    } catch (error) {
+      const code =
+        (error as { code?: string; driverError?: { code?: string } })?.code ??
+        (error as { driverError?: { code?: string } })?.driverError?.code;
+      if (code === '23505' && dto.idempotencyKey) {
+        const existing = await this.withdrawalRepo.findOne({
+          where: { idempotencyKey: dto.idempotencyKey },
+        });
+        if (existing) {
+          if (existing.agentId !== actor.id) {
+            throw new ConflictException('Idempotency key is already in use');
+          }
+          return existing;
+        }
       }
-
-      const withdrawal = await wdRepo.save(
-        wdRepo.create({
-          agentId: actor.id,
-          commissionModel,
-          amount: formatMoney(requestAmount),
-          paymentMethod: dto.paymentMethod.trim(),
-          accountDetails: dto.accountDetails.trim(),
-          idempotencyKey: dto.idempotencyKey ?? null,
-          requestDate: now,
-          status: WithdrawalStatus.PENDING,
-        }),
-      );
-
-      const nextBalance = availableBalance.minus(requestAmount);
-
-      await ledgerRepo.save(
-        ledgerRepo.create({
-          agentId: actor.id,
-          commissionModel,
-          entryType: LedgerEntryType.WITHDRAWAL_HOLD,
-          amount: formatMoney(requestAmount.negated()),
-          balanceAfter: formatMoney(nextBalance),
-          referenceType: 'WITHDRAWAL',
-          referenceId: withdrawal.id,
-          description: `Reserved ${formatMoney(requestAmount)} (${commissionModel}) for withdrawal request #${withdrawal.id}`,
-        }),
-      );
-
-      return withdrawal;
-    });
+      throw error;
+    }
 
     await this.auditLogsService.record({
       actorUserId: actor.id,

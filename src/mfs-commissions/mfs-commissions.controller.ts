@@ -60,6 +60,12 @@ interface UploadedMfsImage {
   originalname: string;
 }
 
+function parsePositiveInt(value?: string): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 @ApiTags('MFS Transaction Commissions')
 @ApiBearerAuth()
 @UseGuards(RolesGuard, PermissionsGuard)
@@ -184,8 +190,8 @@ export class MfsCommissionsController {
       search,
       dateFrom,
       dateTo,
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
+      page: parsePositiveInt(page),
+      limit: parsePositiveInt(limit),
     });
     return { success: true, message: 'Cash-in requests loaded', data };
   }
@@ -282,7 +288,7 @@ export class MfsCommissionsController {
   @RequirePermissions('mfs_transactions.view')
   @ApiOperation({ summary: 'List notifications for the authenticated agent' })
   async listMyNotifications(@CurrentUser() user: AuthenticatedUser, @Query('limit') limit?: string) {
-    const data = await this.mfsService.getAgentNotifications(user.id, limit ? Number(limit) : 50);
+    const data = await this.mfsService.getAgentNotifications(user.id, parsePositiveInt(limit) ?? 50);
     return { success: true, message: 'Agent notifications loaded', data };
   }
 
@@ -297,8 +303,8 @@ export class MfsCommissionsController {
   ) {
     const data = await this.mfsService.getAgentNotificationHistory(
       user.id,
-      page ? Number(page) : 1,
-      limit ? Number(limit) : 20,
+      parsePositiveInt(page) ?? 1,
+      parsePositiveInt(limit) ?? 20,
     );
     return { success: true, message: 'Agent notification history loaded', data };
   }
@@ -332,15 +338,15 @@ export class MfsCommissionsController {
     const agentId = await this.mfsService.getAgentIdByEmail(user.email);
     const data = await this.mfsService.listTransactions({
       agentId,
-      categoryId: categoryId ? Number(categoryId) : undefined,
+      categoryId: parsePositiveInt(categoryId),
       channelCode,
       transactionType,
       status,
       search,
       dateFrom,
       dateTo,
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
+      page: parsePositiveInt(page),
+      limit: parsePositiveInt(limit),
     });
     return { success: true, message: 'MFS transactions loaded', data };
   }
@@ -351,8 +357,9 @@ export class MfsCommissionsController {
   @ApiOperation({ summary: 'List authenticated agent MFS transaction commissions' })
   async listMyCommissions(
     @CurrentUser() user: AuthenticatedUser,
-    @Query('channelCode') channelCode?: MfsChannelCode,
+    @Query('channelCode') channelCode?: string,
     @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('status') status?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
     @Query('page') page?: string,
@@ -362,10 +369,11 @@ export class MfsCommissionsController {
       agentId: user.id,
       channelCode,
       transactionType,
+      status,
       dateFrom,
       dateTo,
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
+      page: parsePositiveInt(page),
+      limit: parsePositiveInt(limit),
     });
     return { success: true, message: 'MFS commissions loaded', data };
   }
@@ -397,8 +405,8 @@ export class MfsCommissionsController {
       search,
       dateFrom,
       dateTo,
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
+      page: parsePositiveInt(page),
+      limit: parsePositiveInt(limit),
     });
     return { success: true, message: 'Cash-in requests loaded', data };
   }

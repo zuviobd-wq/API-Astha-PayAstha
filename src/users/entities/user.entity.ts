@@ -60,6 +60,15 @@ export class User {
   @Column({ name: 'agent_category_id', type: 'integer', nullable: true })
   agentCategoryId: number | null;
 
+  @Column({ name: 'custom_daily_commission_rate', type: 'numeric', precision: 5, scale: 2, nullable: true })
+  customDailyCommissionRate: string | null;
+
+  @Column({ name: 'custom_cash_in_rate', type: 'numeric', precision: 5, scale: 2, nullable: true })
+  customCashInRate: string | null;
+
+  @Column({ name: 'custom_cash_out_rate', type: 'numeric', precision: 5, scale: 2, nullable: true })
+  customCashOutRate: string | null;
+
   @Column({ name: 'security_deposit_amount', type: 'numeric', precision: 14, scale: 2, nullable: true })
   securityDepositAmount: string | null;
 

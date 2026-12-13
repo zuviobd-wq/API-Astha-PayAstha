@@ -7,6 +7,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule, ObserveInstrument } from './app.module.js';
+import { compressionMiddleware } from './common/middleware/compression.middleware.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -41,6 +42,7 @@ async function bootstrap() {
     }),
   );
   app.use(cookieParser());
+  app.use(compressionMiddleware);
 
   const configuredCorsOrigins = configService
     .get<string>(

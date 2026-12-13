@@ -1,14 +1,16 @@
 import path from 'node:path';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { createObserveModule } from '@nestjs/observe';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { AboutModule } from './about/about.module.js';
 import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
+import { AuditRequestInterceptor } from './audit-logs/audit-request.interceptor.js';
 import { AgentPaymentAccountsModule } from './agent-payment-accounts/agent-payment-accounts.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ContactInquiriesModule } from './contact-inquiries/contact-inquiries.module.js';
@@ -53,6 +55,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
           config.get<string>('DATABASE_SSL') === 'true'
             ? { rejectUnauthorized: false }
             : false,
+        extra: {
+          max: Number(config.get<string>('DATABASE_POOL_MAX', '20')),
+          idleTimeoutMillis: 30000,
+          connectionTimeoutMillis: 10000,
+          keepAlive: true,
+        },
         migrations: [path.join(import.meta.dirname, 'database/migrations/*.js')],
         migrationsRun:
           config.get<string>('DATABASE_MIGRATIONS_RUN') === 'true' ||
@@ -75,6 +83,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ContactInquiriesModule,
     WithdrawalsModule,
     SecurityDepositsModule,
+    AboutModule,
     // Distributed tracing, auto-correlated logs, request/job metrics, error
     // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com,
     // then run `npx @nestjs/observe link` to write your key pair into .env.
@@ -102,6 +111,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     {
       provide: APP_FILTER,
       useClass: GlobalHttpExceptionFilter,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AuditRequestInterceptor,
     },
   ],
 })

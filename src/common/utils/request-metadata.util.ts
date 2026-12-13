@@ -1,20 +1,55 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 
-export function extractClientIp(req: Request): string | null {
-  // Rely on Express req.ip, which respects the configured 'trust proxy' setting
-  // rather than blindly trusting arbitrary X-Forwarded-For headers.
-  const rawIp = req.ip || req.socket?.remoteAddress || null;
-  if (!rawIp) {
-    return null;
-  }
+function normalizeIp(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let value = raw.trim();
+  if (!value) return null;
 
+  // Handle comma-separated X-Forwarded-For chains (take first client hop)
+  if (value.includes(',')) {
+    value = value.split(',')[0].trim();
+  }
+  // Strip IPv6 brackets and optional port (e.g., [::1]:54321 or 1.2.3.4:54321)
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']');
+    if (end !== -1) value = value.slice(1, end);
+  } else if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(value)) {
+    value = value.split(':')[0];
+  }
   // Normalize IPv4-mapped IPv6 addresses (e.g., ::ffff:127.0.0.1 -> 127.0.0.1)
-  if (rawIp.startsWith('::ffff:')) {
-    return rawIp.slice(7);
+  if (value.startsWith('::ffff:')) {
+    value = value.slice(7);
+  }
+  if (value === '::1') {
+    return '127.0.0.1';
+  }
+  return value.slice(0, 45) || null;
+}
+
+export function extractClientIp(req: Request): string | null {
+  const cfConnectingIp = req.headers['cf-connecting-ip'];
+  const xRealIp = req.headers['x-real-ip'];
+  const xForwardedFor = req.headers['x-forwarded-for'];
+
+  const candidates = [
+    typeof cfConnectingIp === 'string' ? cfConnectingIp : null,
+    typeof xRealIp === 'string' ? xRealIp : null,
+    Array.isArray(xForwardedFor)
+      ? xForwardedFor[0]
+      : typeof xForwardedFor === 'string'
+        ? xForwardedFor
+        : null,
+    req.ip,
+    req.socket?.remoteAddress,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeIp(candidate);
+    if (normalized) return normalized;
   }
 
-  return rawIp;
+  return null;
 }
 
 export function extractUserAgent(req: Request): string | null {

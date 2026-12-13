@@ -114,7 +114,10 @@ export class UsersController {
     return {
       success: true,
       message: 'Active sessions retrieved successfully',
-      data: sessions,
+      data: sessions.map((session) => ({
+        ...session,
+        isCurrent: session.sessionId === user.sessionId,
+      })),
     };
   }
 

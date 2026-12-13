@@ -101,7 +101,7 @@ export class CommissionsService {
     };
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'Asia/Dhaka' })
   async handleDailyCommissionCron() {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
     const result = await this.generateDailyCommissions(today);
@@ -241,7 +241,7 @@ export class CommissionsService {
           : null;
         if (!category || category.categoryTier !== CategoryTier.A || deposit.lte(0)) return false;
 
-        const rate = category.dailyCommissionRate;
+        const rate = lockedAgent.customDailyCommissionRate ?? category.dailyCommissionRate;
         const commissionAmount = calculateDailyCommission(deposit, rate);
         const savedCommission = await commRepo.save(commRepo.create({
           agentId: lockedAgent.id,
@@ -349,7 +349,7 @@ export class CommissionsService {
       : new Decimal(0);
 
     const activeRate = agent?.agentCategory === AgentCategory.A
-      ? agentCategory?.dailyCommissionRate ?? '0.00'
+      ? (agent.customDailyCommissionRate ?? agentCategory?.dailyCommissionRate ?? '0.00')
       : latestSetting?.dailyCommissionRate ?? approvedInvestments[0]?.dailyCommissionRate ?? '0.00';
 
     return {
@@ -398,9 +398,9 @@ export class CommissionsService {
     if (options?.dateTo) {
       qb.andWhere('comm.commissionDate <= :dateTo', { dateTo: options.dateTo });
     }
-    if (options?.search) {
+    if (options?.search?.trim()) {
       qb.andWhere(
-        '(plan.name ILIKE :search OR investment.transactionId ILIKE :search)',
+        '(plan.name ILIKE :search OR investment.transactionId ILIKE :search OR CAST(comm.commissionDate AS TEXT) ILIKE :search OR CAST(comm.commissionSource AS TEXT) ILIKE :search)',
         { search: `%${options.search.trim()}%` },
       );
     }

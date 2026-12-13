@@ -66,5 +66,11 @@ describe('Category A security-deposit daily commissions', () => {
     expect(nextDay.generated).toBe(1);
     expect(history[0].commissionPercentage).toBe('1.00');
     expect(history[1]).toMatchObject({ commissionPercentage: '1.50', commissionAmount: '375.00' });
+
+    // Per-agent custom override takes precedence over category rate
+    (agent as Record<string, unknown>).customDailyCommissionRate = '2.00';
+    const customDay = await service.generateDailyCommissions('2026-12-11');
+    expect(customDay.generated).toBe(1);
+    expect(history[2]).toMatchObject({ commissionPercentage: '2.00', commissionAmount: '500.00' });
   });
 });

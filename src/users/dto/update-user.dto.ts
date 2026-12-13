@@ -4,8 +4,11 @@ import {
   IsEnum,
   IsOptional,
   IsInt,
+  IsNumber,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 import { RoleName } from '../../common/enums/role-name.enum.js';
 import { UserStatus } from '../../common/enums/user-status.enum.js';
@@ -77,6 +80,51 @@ export class UpdateUserDto {
   @Type(() => Number)
   @IsInt()
   categoryId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Admin override for Category A daily fixed commission rate (%)',
+    example: 1.5,
+    nullable: true,
+  })
+  @Transform(({ value }) => {
+    if (value === '' || value === null || value === undefined) return value === '' ? null : value;
+    return typeof value === 'string' ? Number(value) : value;
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  customDailyCommissionRate?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'Admin override for Category B cash-in commission rate (%)',
+    example: 1.25,
+    nullable: true,
+  })
+  @Transform(({ value }) => {
+    if (value === '' || value === null || value === undefined) return value === '' ? null : value;
+    return typeof value === 'string' ? Number(value) : value;
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  customCashInRate?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'Admin override for Category B cash-out commission rate (%)',
+    example: 0.75,
+    nullable: true,
+  })
+  @Transform(({ value }) => {
+    if (value === '' || value === null || value === undefined) return value === '' ? null : value;
+    return typeof value === 'string' ? Number(value) : value;
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  customCashOutRate?: number | null;
 
   @ApiPropertyOptional({ enum: RoleName })
   @IsOptional()

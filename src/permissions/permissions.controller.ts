@@ -57,6 +57,21 @@ export class PermissionsController {
     };
   }
 
+  @Get('permissions/pages')
+  @ApiOperation({
+    summary:
+      'List dashboard pages grouped with their required backend permissions',
+  })
+  @RequirePermissions('permissions.view')
+  async listPageAccessCatalog() {
+    const pages = await this.permissionsService.listPageAccessCatalog();
+    return {
+      success: true,
+      message: 'Page access catalog retrieved successfully',
+      data: pages,
+    };
+  }
+
   @Get('roles')
   @ApiOperation({ summary: 'List all system roles (ADMIN only)' })
   @Roles(RoleName.ADMIN)

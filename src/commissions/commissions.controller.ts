@@ -74,9 +74,11 @@ export class CommissionsController {
     @Query('dateTo') dateTo?: string,
     @Query('search') search?: string,
   ) {
+    const parsedPage = page ? Number(page) : 1;
+    const parsedLimit = limit ? Number(limit) : 20;
     const data = await this.commissionsService.findMyCommissions(actor.id, {
-      page: page ? Number(page) : 1,
-      limit: limit ? Number(limit) : 20,
+      page: Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1,
+      limit: Number.isSafeInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : 20,
       status,
       dateFrom,
       dateTo,
