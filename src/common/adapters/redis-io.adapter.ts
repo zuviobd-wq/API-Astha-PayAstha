@@ -20,10 +20,11 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   async connectToRedis(): Promise<void> {
-    const redisUrl = this.config.get<string>('REDIS_URL');
+    const redisUrl = this.config.get<string>('REDIS_URL')?.trim();
+    const redisRequired = this.config.get<string>('REDIS_REQUIRED') === 'true';
     if (!redisUrl) {
-      if (this.config.get<string>('NODE_ENV') === 'production') {
-        throw new Error('REDIS_URL is required for production WebSocket instances');
+      if (redisRequired) {
+        throw new Error('REDIS_URL is required when REDIS_REQUIRED=true');
       }
       this.adapterLogger.warn('REDIS_URL is unset; WebSocket delivery is local to this process');
       return;
@@ -41,7 +42,14 @@ export class RedisIoAdapter extends IoAdapter {
       await Promise.all([this.closeRedisClient(this.pubClient), this.closeRedisClient(this.subClient)]);
       this.pubClient = null;
       this.subClient = null;
-      throw error;
+      this.adapterFactory = null;
+      const reason = error instanceof Error ? error.message : String(error);
+      if (redisRequired) {
+        throw error;
+      }
+      this.adapterLogger.warn(
+        `Redis connection failed (${reason}); falling back to local in-memory WebSocket adapter`,
+      );
     }
   }
 
@@ -70,11 +78,14 @@ export class RedisIoAdapter extends IoAdapter {
   private createRedisClient(url: string): Redis {
     const client = new Redis(url, {
       lazyConnect: true,
+      connectTimeout: 5000,
       maxRetriesPerRequest: null,
-      retryStrategy: (attempt) => Math.min(attempt * 250, 5000),
+      retryStrategy: (attempt) => (attempt > 3 ? null : Math.min(attempt * 300, 1500)),
     });
-    client.on('error', () => {
-      this.adapterLogger.warn('Socket.IO Redis adapter connection error');
+    client.on('error', (err) => {
+      this.adapterLogger.warn(
+        `Socket.IO Redis adapter connection error: ${err instanceof Error ? err.message : 'unknown error'}`,
+      );
     });
     return client;
   }
