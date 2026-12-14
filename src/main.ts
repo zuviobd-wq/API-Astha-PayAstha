@@ -9,6 +9,7 @@ import { AppModule, ObserveInstrument } from './app.module.js';
 import { compressionMiddleware } from './common/middleware/compression.middleware.js';
 import { RedisIoAdapter } from './common/adapters/redis-io.adapter.js';
 import { getAllowedCorsOrigins } from './common/utils/cors-origins.util.js';
+import { startKeepAlive } from './common/utils/keep-alive.util.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -123,5 +124,12 @@ async function bootstrap() {
   });
 
   await app.listen(configService.get<number>('PORT', 5000));
+
+  const keepAliveUrl =
+    configService.get<string>('KEEP_ALIVE_URL') ??
+    configService.get<string>('RENDER_EXTERNAL_URL');
+  const stopKeepAlive = startKeepAlive(keepAliveUrl);
+  process.once('SIGTERM', stopKeepAlive);
+  process.once('SIGINT', stopKeepAlive);
 }
 await bootstrap();

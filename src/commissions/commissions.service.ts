@@ -81,10 +81,11 @@ export class CommissionsService {
         ), 0)::int,
         'agents', COALESCE((
           SELECT jsonb_agg(jsonb_build_object(
-            'agentName', u.full_name,
+            'agentId', u.id,
+            'agentName', 'Agent #' || u.id::text,
             'commissionAmount', totals.total_amount::text,
             'commissionCount', totals.commission_count
-          ) ORDER BY totals.total_amount DESC, u.full_name ASC)
+          ) ORDER BY totals.total_amount DESC, u.id ASC)
           FROM agent_totals totals
           JOIN users u ON u.id = totals.agent_id AND u.deleted_at IS NULL
           JOIN roles r ON r.id = u.role_id AND r.name IN ('AGENT', 'STAR')
