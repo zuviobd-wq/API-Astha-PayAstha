@@ -4,7 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { createObserveModule } from '@nestjs/observe';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -18,6 +18,7 @@ import { CommissionsModule } from './commissions/commissions.module.js';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CsrfGuard } from './common/guards/csrf.guard.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
+import { ProxyThrottlerGuard } from './common/guards/proxy-throttler.guard.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { InvestmentPlansModule } from './investment-plans/investment-plans.module.js';
 import { MfsCommissionsModule } from './mfs-commissions/mfs-commissions.module.js';
@@ -104,7 +105,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AppService,
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: ProxyThrottlerGuard,
     },
     {
       provide: APP_GUARD,

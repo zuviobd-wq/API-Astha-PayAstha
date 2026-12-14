@@ -334,6 +334,16 @@ export class MfsCommissionsController {
     return { success: true, message: 'Agent notification history loaded', data };
   }
 
+  @Patch('agent/notifications/read-all')
+  @Roles(RoleName.AGENT, RoleName.STAR)
+  @RequirePermissions('mfs_transactions.view')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Mark all owned agent notifications as read' })
+  async markAllMyNotificationsRead(@CurrentUser() user: AuthenticatedUser) {
+    const data = await this.mfsService.markAllAgentNotificationsRead(user.id);
+    return { success: true, message: 'All notifications marked read', data };
+  }
+
   @Patch('agent/notifications/:id/read')
   @Roles(RoleName.AGENT, RoleName.STAR)
   @RequirePermissions('mfs_transactions.view')

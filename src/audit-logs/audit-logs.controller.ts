@@ -42,6 +42,16 @@ export class AuditLogsController {
     return { success: true, message: 'Agent activity notifications loaded', data };
   }
 
+  @Patch('agent-activity/read-all')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Mark all agent activity notifications as read' })
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @RequirePermissions('audit_logs.view')
+  async markAllAgentActivityRead(@CurrentUser() admin: AuthenticatedUser) {
+    const data = await this.auditLogsService.markAllAgentActivityRead(admin);
+    return { success: true, message: 'All agent activity notifications marked read', data };
+  }
+
   @Patch('agent-activity/:id/read')
   @ApiSecurity('csrf')
   @ApiOperation({ summary: 'Mark an agent activity notification as read' })

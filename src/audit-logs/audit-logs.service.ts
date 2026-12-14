@@ -166,4 +166,43 @@ export class AuditLogsService {
     await this.adminActivityReadRepo.upsert({ adminId: admin.id, auditLogId }, ['adminId', 'auditLogId']);
     return { auditLogId, isRead: true };
   }
+
+  async markAllAgentActivityRead(admin: AuthenticatedUser) {
+    const monitoredRoles = ['AGENT', 'EMPLOYEE', 'STAR'];
+    const unreadRows = await this.auditLogRepo
+      .createQueryBuilder('log')
+      .select('log.id', 'id')
+      .innerJoin('log.actorUser', 'actor')
+      .innerJoin('actor.role', 'role')
+      .leftJoin(
+        AdminActivityRead,
+        'activityRead',
+        'activityRead.auditLogId = log.id AND activityRead.adminId = :adminId',
+        { adminId: admin.id },
+      )
+      .where('role.name IN (:...monitoredRoles)', { monitoredRoles })
+      .andWhere("log.action NOT LIKE 'HTTP_%'")
+      .andWhere('(log.actorUserId IS NULL OR log.actorUserId != :adminId)', {
+        adminId: admin.id,
+      })
+      .andWhere('activityRead.id IS NULL')
+      .getRawMany<{ id: number }>();
+
+    if (unreadRows.length > 0) {
+      await this.adminActivityReadRepo
+        .createQueryBuilder()
+        .insert()
+        .into(AdminActivityRead)
+        .values(
+          unreadRows.map((row) => ({
+            adminId: admin.id,
+            auditLogId: Number(row.id),
+          })),
+        )
+        .orIgnore()
+        .execute();
+    }
+
+    return { markedCount: unreadRows.length };
+  }
 }

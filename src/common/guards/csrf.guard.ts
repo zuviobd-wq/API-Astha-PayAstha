@@ -35,6 +35,18 @@ export class CsrfGuard implements CanActivate {
       throw new ForbiddenException('Untrusted request origin');
     }
 
+    if (!origin && typeof request.headers.referer === 'string') {
+      try {
+        const refererOrigin = new URL(request.headers.referer).origin;
+        if (!allowedOrigins.has(refererOrigin)) {
+          throw new ForbiddenException('Untrusted request referer');
+        }
+      } catch (err) {
+        if (err instanceof ForbiddenException) throw err;
+        throw new ForbiddenException('Malformed request referer');
+      }
+    }
+
     // If request uses Authorization: Bearer token without auth cookies, CSRF does not apply
     const hasBearerHeader =
       typeof request.headers.authorization === 'string' &&

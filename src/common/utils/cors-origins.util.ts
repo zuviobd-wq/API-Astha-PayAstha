@@ -8,6 +8,10 @@ const DEVELOPMENT_ORIGINS = [
 ];
 
 const PRODUCTION_ORIGINS = [
+  'https://www.skypayment.site',
+  'https://skypayment.site',
+  'http://www.skypayment.site',
+  'http://skypayment.site',
   'https://sky-payment-company-frontend.vercel.app',
   'http://sky-payment-company-frontend.vercel.app',
 ];

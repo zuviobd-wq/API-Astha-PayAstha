@@ -1215,6 +1215,13 @@ export class MfsCommissionsService {
     return markAgentNotificationAsRead(this.dataSource, agentId, notificationId);
   }
 
+  async markAllAgentNotificationsRead(agentId: number) {
+    const result = await this.dataSource
+      .getRepository(AgentNotification)
+      .update({ agentId, isRead: false }, { isRead: true });
+    return { markedCount: result.affected ?? 0 };
+  }
+
   async getAdminAgentCycleHistory(agentId: number, options: {
     categoryId?: number;
     transactionType?: MfsTransactionType;
