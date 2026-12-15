@@ -158,4 +158,7 @@ async function bootstrap() {
   process.once('SIGTERM', stopKeepAlive);
   process.once('SIGINT', stopKeepAlive);
 }
-await bootstrap();
+void bootstrap().catch((err: unknown) => {
+  console.error('Failed to start application:', err);
+  process.exit(1);
+});
