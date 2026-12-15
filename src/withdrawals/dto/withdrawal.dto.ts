@@ -2,10 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -50,4 +52,16 @@ export class ProcessWithdrawalDto {
   @IsOptional()
   @IsString()
   adminRemarks?: string;
+}
+
+export class UpdateWithdrawalScheduleDto {
+  @ApiProperty({
+    example: 0,
+    description: '0 = Sunday, 1 = Monday, 2 = Tuesday, 3 = Wednesday, 4 = Thursday, 5 = Friday, 6 = Saturday',
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(6)
+  withdrawalDayIndex: number;
 }

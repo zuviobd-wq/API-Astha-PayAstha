@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
@@ -26,14 +27,35 @@ import {
 import { User } from '../users/entities/user.entity.js';
 import type { RequestMeta } from '../permissions/permissions.service.js';
 import type { CreateWithdrawalDto } from './dto/withdrawal.dto.js';
+import { WithdrawalSetting } from './entities/withdrawal-setting.entity.js';
 import { Withdrawal } from './entities/withdrawal.entity.js';
 import { assertSecurityDepositApproved } from '../security-deposits/security-deposit-access.js';
 
-export function isWithdrawalDaySunday(date: Date = new Date()): boolean {
+export const WITHDRAWAL_WEEKDAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+export function getDhakaWeekdayIndex(date: Date = new Date()): number {
   // Asia/Dhaka is permanently UTC+6 (no daylight saving time).
-  // Computing via fixed offset ensures consistent Sunday detection across all locales/ICU builds.
   const dhakaMs = date.getTime() + 6 * 60 * 60 * 1000;
-  return new Date(dhakaMs).getUTCDay() === 0;
+  return new Date(dhakaMs).getUTCDay();
+}
+
+export function isWithdrawalDayMatching(
+  allowedDayIndex: number,
+  date: Date = new Date(),
+): boolean {
+  return getDhakaWeekdayIndex(date) === allowedDayIndex;
+}
+
+export function isWithdrawalDaySunday(date: Date = new Date()): boolean {
+  return isWithdrawalDayMatching(0, date);
 }
 
 @Injectable()
@@ -43,7 +65,88 @@ export class WithdrawalsService {
     private readonly withdrawalRepo: Repository<Withdrawal>,
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
+    @Optional()
+    @InjectRepository(WithdrawalSetting)
+    private readonly settingRepo?: Repository<WithdrawalSetting>,
   ) {}
+
+  async getWithdrawalSchedule(): Promise<{
+    withdrawalDayIndex: number;
+    withdrawalDay: string;
+    timezone: string;
+    updatedAt: Date | null;
+  }> {
+    let dayIndex = 0;
+    let updatedAt: Date | null = null;
+    if (this.settingRepo) {
+      try {
+        const setting = await this.settingRepo.findOne({ where: { id: 1 } });
+        if (
+          setting &&
+          Number.isInteger(setting.withdrawalDayIndex) &&
+          setting.withdrawalDayIndex >= 0 &&
+          setting.withdrawalDayIndex <= 6
+        ) {
+          dayIndex = setting.withdrawalDayIndex;
+          updatedAt = setting.updatedAt ?? null;
+        }
+      } catch {
+        // Fallback safely to Sunday if settings table is not yet migrated
+      }
+    }
+    return {
+      withdrawalDayIndex: dayIndex,
+      withdrawalDay: WITHDRAWAL_WEEKDAYS[dayIndex] ?? 'Sunday',
+      timezone: 'Asia/Dhaka',
+      updatedAt,
+    };
+  }
+
+  async updateWithdrawalSchedule(
+    actor: AuthenticatedUser,
+    withdrawalDayIndex: number,
+    meta: RequestMeta,
+  ) {
+    if (
+      !Number.isInteger(withdrawalDayIndex) ||
+      withdrawalDayIndex < 0 ||
+      withdrawalDayIndex > 6
+    ) {
+      throw new BadRequestException('Invalid weekday index (must be 0 to 6)');
+    }
+
+    const previous = await this.getWithdrawalSchedule();
+    if (this.settingRepo) {
+      await this.settingRepo.upsert(
+        {
+          id: 1,
+          withdrawalDayIndex,
+          updatedByUserId: actor.id,
+        },
+        ['id'],
+      );
+    }
+
+    const nextDay = WITHDRAWAL_WEEKDAYS[withdrawalDayIndex] ?? 'Sunday';
+    await this.auditLogsService.record({
+      actorUserId: actor.id,
+      action: 'WITHDRAWAL_SCHEDULE_UPDATED',
+      module: 'withdrawals',
+      description: `Updated weekly commission withdrawal day from ${previous.withdrawalDay} to ${nextDay}`,
+      oldValues: {
+        withdrawalDayIndex: previous.withdrawalDayIndex,
+        withdrawalDay: previous.withdrawalDay,
+      },
+      newValues: {
+        withdrawalDayIndex,
+        withdrawalDay: nextDay,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return this.getWithdrawalSchedule();
+  }
 
   async create(
     actor: AuthenticatedUser,
@@ -51,9 +154,10 @@ export class WithdrawalsService {
     meta: RequestMeta,
     now: Date = new Date(),
   ) {
-    if (!isWithdrawalDaySunday(now)) {
+    const schedule = await this.getWithdrawalSchedule();
+    if (!isWithdrawalDayMatching(schedule.withdrawalDayIndex, now)) {
       throw new BadRequestException(
-        'Commission withdrawals are only allowed on Sundays',
+        `Commission withdrawals are only allowed on ${schedule.withdrawalDay}s`,
       );
     }
 

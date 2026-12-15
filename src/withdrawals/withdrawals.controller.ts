@@ -40,10 +40,11 @@ import {
 import {
   CreateWithdrawalDto,
   ProcessWithdrawalDto,
+  UpdateWithdrawalScheduleDto,
 } from './dto/withdrawal.dto.js';
 import {
   WithdrawalsService,
-  isWithdrawalDaySunday,
+  isWithdrawalDayMatching,
 } from './withdrawals.service.js';
 import type { TransactionMessageFile } from '../mfs-commissions/utils/mfs-attachment.util.js';
 
@@ -57,11 +58,12 @@ export class WithdrawalsController {
 
   @Get('withdrawals/window')
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Check if weekly Sunday withdrawal window is open' })
+  @ApiOperation({ summary: 'Check if weekly commission withdrawal window is open' })
   @Roles(RoleName.AGENT, RoleName.STAR, RoleName.ADMIN, RoleName.EMPLOYEE)
-  getWindowStatus() {
+  async getWindowStatus() {
     const now = new Date();
-    const isSunday = isWithdrawalDaySunday(now);
+    const schedule = await this.withdrawalsService.getWithdrawalSchedule();
+    const isWindowOpen = isWithdrawalDayMatching(schedule.withdrawalDayIndex, now);
     const dhakaDate = new Date(now.getTime() + 6 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
@@ -69,11 +71,52 @@ export class WithdrawalsController {
       success: true,
       message: 'Withdrawal window status retrieved',
       data: {
-        isSunday,
-        withdrawalDay: 'Sunday',
-        timezone: 'Asia/Dhaka',
+        isSunday: isWindowOpen,
+        isWindowOpen,
+        withdrawalDayIndex: schedule.withdrawalDayIndex,
+        withdrawalDay: schedule.withdrawalDay,
+        timezone: schedule.timezone,
         dhakaDate,
       },
+    };
+  }
+
+  @Get('admin/withdrawals/schedule')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Get configured weekly withdrawal day (ADMIN/EMPLOYEE)' })
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @RequirePermissions('withdrawals.view')
+  async getSchedule() {
+    const data = await this.withdrawalsService.getWithdrawalSchedule();
+    return {
+      success: true,
+      message: 'Withdrawal schedule retrieved',
+      data,
+    };
+  }
+
+  @Patch('admin/withdrawals/schedule')
+  @ApiSecurity('csrf')
+  @ApiOperation({ summary: 'Update weekly commission withdrawal day (ADMIN/EMPLOYEE)' })
+  @Roles(RoleName.ADMIN, RoleName.EMPLOYEE)
+  @RequirePermissions('withdrawals.approve')
+  async updateSchedule(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: UpdateWithdrawalScheduleDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.withdrawalsService.updateWithdrawalSchedule(
+      actor,
+      dto.withdrawalDayIndex,
+      {
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req),
+      },
+    );
+    return {
+      success: true,
+      message: `Weekly withdrawal day updated to ${data.withdrawalDay}`,
+      data,
     };
   }
 
