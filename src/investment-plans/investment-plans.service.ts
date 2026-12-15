@@ -40,9 +40,18 @@ export class InvestmentPlansService {
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
+  private normalizeStringList(values?: string[] | null): string[] {
+    if (!Array.isArray(values)) return [];
+    return values.map((v) => v.trim()).filter(Boolean).slice(0, 20);
+  }
+
   private serializeCategory(category: InvestmentPlan) {
     return {
       ...category,
+      supportedChannels: Array.isArray(category.supportedChannels)
+        ? category.supportedChannels
+        : [],
+      highlights: Array.isArray(category.highlights) ? category.highlights : [],
       fullDescription: category.fullDescription || category.description,
       shortDescription: category.shortDescription || category.description.slice(0, 240),
     };
@@ -203,6 +212,13 @@ export class InvestmentPlansService {
       securityDepositAmount: formatMoney(dto.securityDepositAmount),
       displayOrder: dto.displayOrder ?? 0,
       isHomepageVisible: dto.isHomepageVisible ?? true,
+      badgeText: dto.badgeText?.trim() || null,
+      dailyLimitLabel: dto.dailyLimitLabel?.trim() || null,
+      processingTime: dto.processingTime?.trim() || null,
+      payoutSchedule: dto.payoutSchedule?.trim() || null,
+      supportedChannels: this.normalizeStringList(dto.supportedChannels),
+      highlights: this.normalizeStringList(dto.highlights),
+      eligibilityNote: dto.eligibilityNote?.trim() || null,
       status: dto.status ?? PlanStatus.ACTIVE,
       // Retained for legacy financial records that still reference this table.
       investmentAmount: formatMoney(dto.minAmount),
@@ -297,6 +313,17 @@ export class InvestmentPlansService {
     if (dto.displayOrder !== undefined) category.displayOrder = dto.displayOrder;
     if (dto.status !== undefined) category.status = dto.status;
     if (dto.isHomepageVisible !== undefined) category.isHomepageVisible = dto.isHomepageVisible;
+    if (dto.badgeText !== undefined) category.badgeText = dto.badgeText?.trim() || null;
+    if (dto.dailyLimitLabel !== undefined) category.dailyLimitLabel = dto.dailyLimitLabel?.trim() || null;
+    if (dto.processingTime !== undefined) category.processingTime = dto.processingTime?.trim() || null;
+    if (dto.payoutSchedule !== undefined) category.payoutSchedule = dto.payoutSchedule?.trim() || null;
+    if (dto.supportedChannels !== undefined) {
+      category.supportedChannels = this.normalizeStringList(dto.supportedChannels);
+    }
+    if (dto.highlights !== undefined) {
+      category.highlights = this.normalizeStringList(dto.highlights);
+    }
+    if (dto.eligibilityNote !== undefined) category.eligibilityNote = dto.eligibilityNote?.trim() || null;
     category.updatedById = actor.id;
 
     const saved = await this.planRepo.save(category);

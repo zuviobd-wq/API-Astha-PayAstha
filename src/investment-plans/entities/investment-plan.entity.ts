@@ -54,6 +54,27 @@ export class InvestmentPlan {
   @Column({ name: 'is_homepage_visible', type: 'boolean', default: true })
   isHomepageVisible: boolean;
 
+  @Column({ name: 'badge_text', type: 'varchar', length: 60, nullable: true })
+  badgeText: string | null;
+
+  @Column({ name: 'daily_limit_label', type: 'varchar', length: 120, nullable: true })
+  dailyLimitLabel: string | null;
+
+  @Column({ name: 'processing_time', type: 'varchar', length: 100, nullable: true })
+  processingTime: string | null;
+
+  @Column({ name: 'payout_schedule', type: 'varchar', length: 120, nullable: true })
+  payoutSchedule: string | null;
+
+  @Column({ name: 'supported_channels', type: 'jsonb', default: () => "'[]'" })
+  supportedChannels: string[];
+
+  @Column({ name: 'highlights', type: 'jsonb', default: () => "'[]'" })
+  highlights: string[];
+
+  @Column({ name: 'eligibility_note', type: 'text', nullable: true })
+  eligibilityNote: string | null;
+
   @Column({
     name: 'investment_amount',
     type: 'numeric',

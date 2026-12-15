@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsInt,
@@ -115,6 +117,50 @@ export class CreateInvestmentPlanDto {
   @IsOptional()
   @IsBoolean()
   isHomepageVisible?: boolean;
+
+  @ApiPropertyOptional({ example: 'Most Popular' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  badgeText?: string | null;
+
+  @ApiPropertyOptional({ example: 'Up to ৳50,000 / day' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  dailyLimitLabel?: string | null;
+
+  @ApiPropertyOptional({ example: 'Instant – 5 mins' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  processingTime?: string | null;
+
+  @ApiPropertyOptional({ example: 'Weekly payouts (GMT+6)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  payoutSchedule?: string | null;
+
+  @ApiPropertyOptional({ example: ['bKash', 'Nagad', 'Rocket', 'Bank'] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  supportedChannels?: string[];
+
+  @ApiPropertyOptional({ example: ['Proof verified before credit', '24/7 admin chat support'] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  highlights?: string[];
+
+  @ApiPropertyOptional({ example: 'Requires verified NID and approved security deposit.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  eligibilityNote?: string | null;
 }
 
 export class UpdateInvestmentPlanDto {
@@ -213,6 +259,50 @@ export class UpdateInvestmentPlanDto {
   @IsOptional()
   @IsBoolean()
   isHomepageVisible?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  badgeText?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  dailyLimitLabel?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  processingTime?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  payoutSchedule?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  supportedChannels?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  highlights?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  eligibilityNote?: string | null;
 }
 
 export class UpdatePlanStatusDto {
