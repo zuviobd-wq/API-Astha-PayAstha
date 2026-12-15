@@ -25,16 +25,16 @@ export interface ContactPageContent {
 export const DEFAULT_CONTACT_PAGE_CONTENT: ContactPageContent = {
   heroBadge: 'Contact & Partner Support',
   heroTitleLead: 'Get in Touch with',
-  heroTitleHighlight: 'Sky Payment Company',
+  heroTitleHighlight: 'AsthaPay',
   heroDescription:
     'Questions about agent onboarding, Cash-in / Cash-out categories, or Sunday withdrawals? Send us a message or reach our support desk directly.',
-  supportEmail: 'support@skypayment.com',
+  supportEmail: 'support@asthapay.com',
   supportEmailNote: 'We aim to reply within one business day',
   supportPhone: '+1 (800) 555-0194',
   supportPhoneNote: 'Account and payout questions',
   supportHoursPrimary: 'Monday – Saturday: 9:00 AM – 6:00 PM',
   supportHoursSecondary: 'Sunday: Dedicated Weekly Withdrawal Desk',
-  officeAddress: 'Sky Payment Financial Center, Suite 400',
+  officeAddress: 'AsthaPay Financial Center, Suite 400',
   officeNote: 'By appointment for verified partners',
   topics: [
     'General Inquiry',

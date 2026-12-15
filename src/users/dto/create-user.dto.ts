@@ -30,7 +30,7 @@ export class CreateUserDto {
   @MaxLength(150)
   fullName: string;
 
-  @ApiProperty({ example: 'rahim@skypayment.com' })
+  @ApiProperty({ example: 'rahim@asthapay.com' })
   @IsEmail()
   @MaxLength(255)
   email: string;
@@ -80,7 +80,7 @@ export class CreateUserDto {
   @IsOptional()
   nidBackImage?: string;
 
-  @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
+  @ApiPropertyOptional({ example: 'AsthaPay Agent Enterprise' })
   @IsOptional()
   @IsString()
   @MaxLength(150)

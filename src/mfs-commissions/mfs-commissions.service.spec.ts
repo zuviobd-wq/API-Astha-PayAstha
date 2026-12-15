@@ -18,7 +18,7 @@ import { MfsCommissionsService } from './mfs-commissions.service.js';
 
 const agentActor: AuthenticatedUser = {
   id: 2,
-  email: 'agent@skypayment.com',
+  email: 'agent@asthapay.com',
   fullName: 'Agent One',
   roleId: 2,
   roleName: 'AGENT',
@@ -27,7 +27,7 @@ const agentActor: AuthenticatedUser = {
 
 const adminActor: AuthenticatedUser = {
   id: 1,
-  email: 'admin@skypayment.com',
+  email: 'admin@asthapay.com',
   fullName: 'Admin',
   roleId: 1,
   roleName: 'ADMIN',

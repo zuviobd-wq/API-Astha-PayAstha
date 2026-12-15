@@ -12,7 +12,7 @@ import {
 
 const agentActor: AuthenticatedUser = {
   id: 2,
-  email: 'agent@skypayment.com',
+  email: 'agent@asthapay.com',
   fullName: 'Agent One',
   roleId: 2,
   roleName: RoleName.AGENT,

@@ -85,12 +85,12 @@ export interface AboutPageData extends AboutPageContent {
 }
 
 export const DEFAULT_ABOUT_PAGE_CONTENT: AboutPageContent = {
-  heroBadge: 'About Sky Payment Company',
+  heroBadge: 'About AsthaPay',
   heroTitleLead: 'A clear way to manage agent',
   heroTitleHighlight: 'cash-in, cash-out',
   heroTitleEnd: 'and service categories.',
   heroDescription:
-    'Sky Payment Company helps administrators manage service categories and lets agents track balances, submit cash transactions and review commissions in one portal.',
+    'AsthaPay helps administrators manage service categories and lets agents track balances, submit cash transactions and review commissions in one portal.',
   heroPrimaryCtaLabel: 'Browse service categories',
   heroPrimaryCtaHref: '/#categories',
   heroSecondaryCtaLabel: 'Talk with our team',

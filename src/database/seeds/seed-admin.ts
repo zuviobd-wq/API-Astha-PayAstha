@@ -7,7 +7,7 @@ import { Role } from '../../roles/entities/role.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 
 async function seedAdmin() {
-  const email = (process.env.SEED_ADMIN_EMAIL ?? 'admin@skypayment.com')
+  const email = (process.env.SEED_ADMIN_EMAIL ?? 'admin@asthapay.com')
     .trim()
     .toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD;

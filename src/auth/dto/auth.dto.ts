@@ -33,7 +33,7 @@ export class RegisterDto {
   @MaxLength(150)
   fullName: string;
 
-  @ApiProperty({ example: 'arafat@skypayment.com' })
+  @ApiProperty({ example: 'arafat@asthapay.com' })
   @IsEmail()
   @MaxLength(255)
   email: string;
@@ -68,7 +68,7 @@ export class RegisterDto {
   @IsString()
   nidBackImage?: string;
 
-  @ApiPropertyOptional({ example: 'Sky Agent Enterprise' })
+  @ApiPropertyOptional({ example: 'AsthaPay Agent Enterprise' })
   @IsOptional()
   @IsString()
   @MaxLength(150)
@@ -91,7 +91,7 @@ export class RegisterDto {
 }
 
 export class LoginDto {
-  @ApiProperty({ example: 'admin@skypayment.com' })
+  @ApiProperty({ example: 'admin@asthapay.com' })
   @IsEmail()
   @MaxLength(255)
   email: string;
@@ -121,7 +121,7 @@ export class ChangePasswordDto {
 }
 
 export class ForgotPasswordDto {
-  @ApiProperty({ example: 'admin@skypayment.com' })
+  @ApiProperty({ example: 'admin@asthapay.com' })
   @IsEmail()
   @MaxLength(255)
   email: string;

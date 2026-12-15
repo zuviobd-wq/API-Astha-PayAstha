@@ -14,9 +14,9 @@ describe('getAllowedCorsOrigins', () => {
 
     const origins = getAllowedCorsOrigins(config as never);
     expect(origins.has('https://portal.example.com')).toBe(true);
-    expect(origins.has('https://www.skypayment.site')).toBe(true);
-    expect(origins.has('https://skypayment.site')).toBe(true);
-    expect(origins.has('https://sky-payment-company-frontend.vercel.app')).toBe(true);
+    expect(origins.has('https://www.asthapay.site')).toBe(true);
+    expect(origins.has('https://asthapay.site')).toBe(true);
+    expect(origins.has('http://asthapay.site')).toBe(true);
   });
 
   it('allows local frontend origins and production origins as the non-production default', () => {
@@ -25,6 +25,7 @@ describe('getAllowedCorsOrigins', () => {
 
     expect(origins.has('http://localhost:3000')).toBe(true);
     expect(origins.has('http://127.0.0.1:3000')).toBe(true);
-    expect(origins.has('https://www.skypayment.site')).toBe(true);
+    expect(origins.has('http://asthapay.site')).toBe(true);
+    expect(origins.has('https://www.asthapay.site')).toBe(true);
   });
 });

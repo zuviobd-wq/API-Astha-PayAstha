@@ -61,7 +61,7 @@ export class UpdateUserDto {
   @IsOptional()
   nidBackImage?: string;
 
-  @ApiPropertyOptional({ example: 'Sky Agent Enterprise', nullable: true })
+  @ApiPropertyOptional({ example: 'AsthaPay Agent Enterprise', nullable: true })
   @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
   @IsString()
@@ -165,7 +165,7 @@ export class UpdateMyProfileDto {
   @MaxLength(50)
   nidNumber?: string | null;
 
-  @ApiPropertyOptional({ example: 'Sky Agent Enterprise', nullable: true })
+  @ApiPropertyOptional({ example: 'AsthaPay Agent Enterprise', nullable: true })
   @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
   @IsString()

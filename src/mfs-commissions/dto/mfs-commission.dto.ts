@@ -193,7 +193,7 @@ export class CreateAdminCashOperationRequestDto {
   @MaxLength(120)
   paymentMethodName?: string;
 
-  @ApiPropertyOptional({ example: 'Sky Payment Admin' })
+  @ApiPropertyOptional({ example: 'AsthaPay Admin' })
   @IsOptional()
   @IsString()
   @MaxLength(150)

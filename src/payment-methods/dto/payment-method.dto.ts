@@ -17,7 +17,7 @@ export class CreatePaymentMethodDto {
   @MaxLength(50)
   methodName: string;
 
-  @ApiProperty({ example: 'Sky Payment Ltd' })
+  @ApiProperty({ example: 'AsthaPay Ltd' })
   @IsString()
   @IsNotEmpty()
   @MaxLength(150)

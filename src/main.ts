@@ -101,7 +101,7 @@ async function bootstrap() {
     !isProduction || configService.get<string>('SWAGGER_ENABLED') === 'true';
   if (swaggerEnabled) {
     const swaggerConfig = new DocumentBuilder()
-      .setTitle('Sky Payment Company API')
+      .setTitle('AsthaPay API')
       .setDescription(
         'Production-grade Authentication, RBAC, Session Management, and Audit Logs API',
       )
