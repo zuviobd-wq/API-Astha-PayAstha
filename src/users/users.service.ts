@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import * as argon2 from 'argon2';
+import { hashPassword } from '../common/utils/password.util.js';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
@@ -37,17 +37,7 @@ import { InvestmentPlan } from '../investment-plans/entities/investment-plan.ent
 import { PlanStatus } from '../common/enums/investment.enum.js';
 import { AgentBalance } from '../mfs-commissions/entities/agent-balance.entity.js';
 
-export const ARGON2_OPTIONS = {
-  type: argon2.argon2id as 0 | 1 | 2,
-  memoryCost: 65536,
-  timeCost: 3,
-  parallelism: 1,
-  raw: false as const,
-};
-
-export async function hashPassword(password: string): Promise<string> {
-  return argon2.hash(password, ARGON2_OPTIONS);
-}
+export { hashPassword };
 
 @Injectable()
 export class UsersService {

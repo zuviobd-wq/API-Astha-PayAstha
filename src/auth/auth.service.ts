@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import * as argon2 from 'argon2';
+import { verifyPassword } from '../common/utils/password.util.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { CookieOptions, Response } from 'express';
 import { IsNull, MoreThan, Repository } from 'typeorm';
@@ -255,7 +255,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const isPasswordValid = await argon2.verify(user.password, password);
+    const isPasswordValid = await verifyPassword(user.password, password);
     if (!isPasswordValid) {
       const nextAttempts = (user.failedLoginAttempts ?? 0) + 1;
       const shouldLock = nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS;
@@ -641,7 +641,7 @@ export class AuthService {
       throw new UnauthorizedException('User not found');
     }
 
-    const isValid = await argon2.verify(user.password, currentPassword);
+    const isValid = await verifyPassword(user.password, currentPassword);
     if (!isValid) {
       throw new BadRequestException('Current password is incorrect');
     }

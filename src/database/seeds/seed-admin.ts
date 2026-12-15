@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import * as argon2 from 'argon2';
+import { hashPassword } from '../../common/utils/password.util.js';
 import dataSource from '../typeorm.config.js';
 import { RoleName } from '../../common/enums/role-name.enum.js';
 import { UserStatus } from '../../common/enums/user-status.enum.js';
@@ -39,13 +39,7 @@ async function seedAdmin() {
       return;
     }
 
-    const passwordHash = await argon2.hash(password, {
-      type: argon2.argon2id as 0 | 1 | 2,
-      memoryCost: 65536,
-      timeCost: 3,
-      parallelism: 1,
-      raw: false as const,
-    });
+    const passwordHash = await hashPassword(password);
     const admin = userRepo.create({
       fullName,
       email,

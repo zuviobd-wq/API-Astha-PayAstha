@@ -1,7 +1,7 @@
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import * as argon2 from 'argon2';
+import { hashPassword } from '../common/utils/password.util.js';
 import type { Response } from 'express';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
@@ -123,7 +123,7 @@ describe('AuthService', () => {
   });
 
   it('verifies valid credentials with argon2id', async () => {
-    const hash = await argon2.hash('StrongPass@123');
+    const hash = await hashPassword('StrongPass@123');
     mockQueryBuilder.getOne.mockResolvedValue({
       id: 1,
       email: 'active@sky.com',
