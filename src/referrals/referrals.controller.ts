@@ -104,6 +104,7 @@ export class ReferralsController {
       user.id,
       query.page,
       query.limit,
+      query.search,
     );
     return { success: true, data };
   }
@@ -119,6 +120,7 @@ export class ReferralsController {
       user.id,
       query.page,
       query.limit,
+      query.search,
     );
     return { success: true, data };
   }
@@ -184,6 +186,7 @@ export class ReferralsController {
       user.id,
       query.page,
       query.limit,
+      query.search,
     );
     return { success: true, data };
   }
@@ -195,6 +198,7 @@ export class ReferralsController {
     const data = await this.referralsService.getPublicLeaderboard(
       query.page,
       query.limit,
+      query.search,
     );
     return { success: true, data };
   }

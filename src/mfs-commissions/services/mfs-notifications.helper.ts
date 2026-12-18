@@ -20,18 +20,29 @@ export async function fetchAgentNotificationHistory(
   agentId: number,
   page = 1,
   limit = 20,
+  search?: string,
 ) {
   const safePage = Math.max(1, Math.trunc(page) || 1);
   const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit) || 20));
-  const [items, total] = await dataSource
+  const query = dataSource
     .getRepository(AgentNotification)
-    .findAndCount({
-      where: { agentId },
-      relations: ['transaction', 'transaction.category', 'transaction.paymentMethod'],
-      order: { createdAt: 'DESC', id: 'DESC' },
-      skip: (safePage - 1) * safeLimit,
-      take: safeLimit,
-    });
+    .createQueryBuilder('notification')
+    .leftJoinAndSelect('notification.transaction', 'transaction')
+    .leftJoinAndSelect('transaction.category', 'category')
+    .leftJoinAndSelect('transaction.paymentMethod', 'paymentMethod')
+    .where('notification.agentId = :agentId', { agentId });
+  if (search?.trim()) {
+    query.andWhere(
+      '(notification.title ILIKE :search OR notification.message ILIKE :search OR notification.notificationType ILIKE :search OR CAST(notification.id AS TEXT) ILIKE :search OR CAST(transaction.id AS TEXT) ILIKE :search OR category.name ILIKE :search OR paymentMethod.methodName ILIKE :search)',
+      { search: `%${search.trim()}%` },
+    );
+  }
+  const [items, total] = await query
+    .orderBy('notification.createdAt', 'DESC')
+    .addOrderBy('notification.id', 'DESC')
+    .skip((safePage - 1) * safeLimit)
+    .take(safeLimit)
+    .getManyAndCount();
   return {
     items,
     meta: {

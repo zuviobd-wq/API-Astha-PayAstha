@@ -30,6 +30,12 @@ export class PaginationQueryDto {
   @Min(1)
   @Max(100)
   limit?: number = 10;
+
+  @ApiPropertyOptional({ maxLength: 120 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
 }
 
 export class ReferralBonusHistoryQueryDto extends PaginationQueryDto {
@@ -83,12 +89,6 @@ export class AdminReferralWithdrawalsQueryDto extends PaginationQueryDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
-  search?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
   @IsDateString()
   from?: string;
 
@@ -127,12 +127,6 @@ export class RejectReferralWithdrawalDto {
 }
 
 export class AdminReferralLeaderboardQueryDto extends PaginationQueryDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(120)
-  search?: string;
-
   @ApiPropertyOptional({ enum: ['earned', 'referrals', 'pending', 'withdrawn'] })
   @IsOptional()
   @IsString()

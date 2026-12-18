@@ -359,15 +359,25 @@ export class ReferralWithdrawalsService {
     return created;
   }
 
-  async listAgentWithdrawals(agentId: number, page = 1, limit = 10) {
+  async listAgentWithdrawals(agentId: number, page = 1, limit = 10, search?: string) {
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
-    const [items, total] = await this.withdrawals.findAndCount({
-      where: { agentId },
-      order: { createdAt: 'DESC', id: 'DESC' },
-      skip: (safePage - 1) * safeLimit,
-      take: safeLimit,
-    });
+    const query = this.withdrawals
+      .createQueryBuilder('rw')
+      .where('rw.agentId = :agentId', { agentId });
+    if (search?.trim()) {
+      const term = `%${search.trim()}%`;
+      query.andWhere(
+        '(CAST(rw.id AS TEXT) ILIKE :term OR rw.status ILIKE :term OR rw.paymentMethod ILIKE :term OR rw.paymentReference ILIKE :term OR rw.accountDetails ILIKE :term)',
+        { term },
+      );
+    }
+    const [items, total] = await query
+      .orderBy('rw.createdAt', 'DESC')
+      .addOrderBy('rw.id', 'DESC')
+      .skip((safePage - 1) * safeLimit)
+      .take(safeLimit)
+      .getManyAndCount();
 
     return {
       items,

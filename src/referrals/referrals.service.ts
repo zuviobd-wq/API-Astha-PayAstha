@@ -555,14 +555,23 @@ export class ReferralsService {
     };
   }
 
-  async getDirectReferrals(agentId: number, page = 1, limit = 10) {
+  async getDirectReferrals(agentId: number, page = 1, limit = 10, search?: string) {
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
     const offset = (safePage - 1) * safeLimit;
 
-    const total = await this.users.count({
-      where: { referredByAgentId: agentId, deletedAt: IsNull() },
-    });
+    const searchTerm = search?.trim();
+    const countQuery = this.users
+      .createQueryBuilder('u')
+      .where('u.referredByAgentId = :agentId', { agentId })
+      .andWhere('u.deletedAt IS NULL');
+    if (searchTerm) {
+      countQuery.andWhere(
+        '(u.fullName ILIKE :search OR u.referralCode ILIKE :search OR CAST(u.id AS TEXT) ILIKE :search OR u.status ILIKE :search)',
+        { search: `%${searchTerm}%` },
+      );
+    }
+    const total = await countQuery.getCount();
 
     if (total === 0) {
       return { items: [], total: 0, page: safePage, limit: safeLimit, totalPages: 0 };
@@ -589,6 +598,12 @@ export class ReferralsService {
       ])
       .where('u.referredByAgentId = :agentId', { agentId })
       .andWhere('u.deletedAt IS NULL')
+      .andWhere(
+        searchTerm
+          ? '(u.fullName ILIKE :search OR u.referralCode ILIKE :search OR CAST(u.id AS TEXT) ILIKE :search OR u.status ILIKE :search)'
+          : 'TRUE',
+        searchTerm ? { search: `%${searchTerm}%` } : {},
+      )
       .orderBy('u.createdAt', 'DESC')
       .addOrderBy('u.id', 'DESC')
       .offset(offset)
@@ -642,7 +657,7 @@ export class ReferralsService {
     };
   }
 
-  async getSecondLevelReferrals(agentId: number, page = 1, limit = 10) {
+  async getSecondLevelReferrals(agentId: number, page = 1, limit = 10, search?: string) {
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
     const offset = (safePage - 1) * safeLimit;
@@ -653,6 +668,12 @@ export class ReferralsService {
       .where('parent.referredByAgentId = :agentId', { agentId })
       .andWhere('child.deletedAt IS NULL')
       .andWhere('parent.deletedAt IS NULL')
+      .andWhere(
+        search?.trim()
+          ? '(child.fullName ILIKE :search OR child.referralCode ILIKE :search OR parent.fullName ILIKE :search OR parent.referralCode ILIKE :search OR CAST(child.id AS TEXT) ILIKE :search)'
+          : 'TRUE',
+        search?.trim() ? { search: `%${search.trim()}%` } : {},
+      )
       .select('COUNT(child.id)', 'total')
       .getRawOne<{ total: string }>();
 
@@ -685,6 +706,12 @@ export class ReferralsService {
       .where('parent.referredByAgentId = :agentId', { agentId })
       .andWhere('child.deletedAt IS NULL')
       .andWhere('parent.deletedAt IS NULL')
+      .andWhere(
+        search?.trim()
+          ? '(child.fullName ILIKE :search OR child.referralCode ILIKE :search OR parent.fullName ILIKE :search OR parent.referralCode ILIKE :search OR CAST(child.id AS TEXT) ILIKE :search)'
+          : 'TRUE',
+        search?.trim() ? { search: `%${search.trim()}%` } : {},
+      )
       .orderBy('child.createdAt', 'DESC')
       .addOrderBy('child.id', 'DESC')
       .offset(offset)
@@ -750,6 +777,12 @@ export class ReferralsService {
     }
     if (query.to) {
       qb.andWhere('rr.createdAt <= :to', { to: this.normalizeEndDate(query.to) });
+    }
+    if (query.search?.trim()) {
+      qb.andWhere(
+        '(referred.fullName ILIKE :search OR referred.referralCode ILIKE :search OR sdp.transactionId ILIKE :search OR CAST(rr.id AS TEXT) ILIKE :search OR rr.status ILIKE :search)',
+        { search: `%${query.search.trim()}%` },
+      );
     }
 
     const total = await qb.getCount();
@@ -872,17 +905,24 @@ export class ReferralsService {
     return this.cache ? this.cache.getOrSet(cacheKey, compute, 30) : compute();
   }
 
-  async getPublicLeaderboard(page = 1, limit = 10) {
+  async getPublicLeaderboard(page = 1, limit = 10, search?: string) {
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(50, Math.max(1, limit));
-    const cacheKey = `referrals:leaderboard:p${safePage}:l${safeLimit}`;
+    const searchTerm = search?.trim().toLowerCase() ?? '';
+    const cacheKey = `referrals:leaderboard:p${safePage}:l${safeLimit}:q${searchTerm}`;
 
     const compute = async () => {
       const offset = (safePage - 1) * safeLimit;
 
       const totalRow = await this.rewards
         .createQueryBuilder('rr')
+        .innerJoin('users', 'u', 'u.id = rr.beneficiaryAgentId')
         .where('rr.status = :approved', { approved: ReferralRewardStatus.APPROVED })
+        .andWhere('u.deletedAt IS NULL')
+        .andWhere(
+          searchTerm ? '(u.fullName ILIKE :search OR u.referralCode ILIKE :search OR CAST(u.id AS TEXT) ILIKE :search)' : 'TRUE',
+          searchTerm ? { search: `%${searchTerm}%` } : {},
+        )
         .select('COUNT(DISTINCT rr.beneficiaryAgentId)', 'total')
         .getRawOne<{ total: string }>();
 
@@ -896,6 +936,10 @@ export class ReferralsService {
         .innerJoin('users', 'u', 'u.id = rr.beneficiaryAgentId')
         .where('rr.status = :approved', { approved: ReferralRewardStatus.APPROVED })
         .andWhere('u.deletedAt IS NULL')
+        .andWhere(
+          searchTerm ? '(u.fullName ILIKE :search OR u.referralCode ILIKE :search OR CAST(u.id AS TEXT) ILIKE :search)' : 'TRUE',
+          searchTerm ? { search: `%${searchTerm}%` } : {},
+        )
         .select([
           'u.id AS "agentId"',
           'u.fullName AS "agentName"',

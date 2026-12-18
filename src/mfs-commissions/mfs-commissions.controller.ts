@@ -325,11 +325,13 @@ export class MfsCommissionsController {
     @CurrentUser() user: AuthenticatedUser,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('search') search?: string,
   ) {
     const data = await this.mfsService.getAgentNotificationHistory(
       user.id,
       parsePositiveInt(page) ?? 1,
       parsePositiveInt(limit) ?? 20,
+      search,
     );
     return { success: true, message: 'Agent notification history loaded', data };
   }
@@ -397,6 +399,7 @@ export class MfsCommissionsController {
     @Query('status') status?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
+    @Query('search') search?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
@@ -407,6 +410,7 @@ export class MfsCommissionsController {
       status,
       dateFrom,
       dateTo,
+      search,
       page: parsePositiveInt(page),
       limit: parsePositiveInt(limit),
     });

@@ -1208,8 +1208,8 @@ export class MfsCommissionsService {
     return fetchAgentNotifications(this.dataSource, agentId, limit);
   }
 
-  async getAgentNotificationHistory(agentId: number, page = 1, limit = 20) {
-    return fetchAgentNotificationHistory(this.dataSource, agentId, page, limit);
+  async getAgentNotificationHistory(agentId: number, page = 1, limit = 20, search?: string) {
+    return fetchAgentNotificationHistory(this.dataSource, agentId, page, limit, search);
   }
 
   async markAgentNotificationRead(agentId: number, notificationId: number) {
@@ -3419,6 +3419,7 @@ export class MfsCommissionsService {
     commissionRate?: number;
     dateFrom?: string;
     dateTo?: string;
+    search?: string;
     page?: number;
     limit?: number;
   }) {
@@ -3471,6 +3472,13 @@ export class MfsCommissionsService {
     }
     if (options.dateTo) {
       qb.andWhere('tc.commissionDate <= :dateTo', { dateTo: options.dateTo });
+    }
+    if (options.search?.trim()) {
+      const search = `%${options.search.trim()}%`;
+      qb.andWhere(
+        '(CAST(tc.id AS TEXT) ILIKE :search OR tc.channelCode ILIKE :search OR tc.transactionType ILIKE :search OR tc.status ILIKE :search OR CAST(tc.commissionDate AS TEXT) ILIKE :search OR tx.transactionCode ILIKE :search)',
+        { search },
+      );
     }
 
     const [items, total] = await qb.getManyAndCount();
