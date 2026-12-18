@@ -26,9 +26,9 @@ api1:5000                  api2:5000
 - The daily commission cron uses a PostgreSQL advisory lock, so only one API
   instance runs the scheduled calculation at a time. No BullMQ workers exist
   in this repository.
-- Nginx uses `ip_hash` to keep Socket.IO polling requests on one API process.
-  This can skew traffic when many clients share a public IP. WebSocket events
-  still cross processes through the Redis adapter.
+- Nginx uses `least_conn` across `astha_api_http` for stateless REST API endpoints (avoiding IP-hash skew behind CGNAT/proxies) and `hash $remote_addr consistent` on `astha_api_ws` to keep Socket.IO polling requests sticky on one API process. WebSocket events still cross processes through the Redis adapter.
+- Nginx applies edge connection limits (`addr_conn`), request rate limits (`api_rate` and strict `auth_rate` returning HTTP 429), gzip compression, and a 5-second RAM micro-cache (`api_microcache` with `proxy_cache_lock`) for hot public read endpoints (`/api/v1/referrals/public/`, `/api/v1/categories`, `/api/v1/plans`, `/api/v1/about`).
+- Set `API_CLUSTER_WORKERS=auto` (or `2`..`4`) in Docker/PM2/container envs to enable Node.js round-robin multi-core clustering (`dist/cluster.js`), or keep `1` when horizontally scaling 1 process per container. Only worker index `0` runs startup migrations when enabled.
 - Nginx open source uses passive upstream failure detection (`max_fails` and
   `fail_timeout`). It does not actively poll readiness. Compose health status
   is exposed for operators, but an unhealthy running container is not

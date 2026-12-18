@@ -17,6 +17,11 @@ import { Role } from '../../roles/entities/role.entity.js';
 @Entity('users')
 @Index('IDX_USERS_ROLE_ID', ['roleId'])
 @Index('IDX_USERS_STATUS', ['status'])
+@Index('IDX_USERS_REFERRED_BY_AGENT_ID', ['referredByAgentId'])
+@Index('UQ_USERS_REFERRAL_CODE', ['referralCode'], {
+  unique: true,
+  where: '"referral_code" IS NOT NULL',
+})
 export class User {
   @PrimaryGeneratedColumn('increment')
   id: number;
@@ -29,6 +34,9 @@ export class User {
 
   @Column({ type: 'varchar', length: 30, nullable: true, unique: true })
   phone: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  telegram: string | null;
 
   @Column({ type: 'varchar', length: 255, select: false })
   password: string;
@@ -74,6 +82,25 @@ export class User {
 
   @Column({ name: 'security_deposit_approved_at', type: 'timestamptz', nullable: true })
   securityDepositApprovedAt: Date | null;
+
+  @Column({ name: 'referral_code', type: 'varchar', length: 20, nullable: true })
+  referralCode: string | null;
+
+  @Column({ name: 'referred_by_agent_id', type: 'integer', nullable: true })
+  referredByAgentId: number | null;
+
+  @ManyToOne(() => User, (user) => user.directReferrals, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'referred_by_agent_id' })
+  referredByAgent: User | null;
+
+  @OneToMany(() => User, (user) => user.referredByAgent)
+  directReferrals: User[];
+
+  @Column({ name: 'referral_created_at', type: 'timestamptz', nullable: true })
+  referralCreatedAt: Date | null;
 
   @Column({ type: 'text', nullable: true })
   address: string | null;

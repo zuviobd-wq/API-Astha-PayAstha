@@ -155,7 +155,18 @@ export class DashboardService {
           'last24Hours', (SELECT count(*)::int FROM audit_logs WHERE created_at >= now() - interval '24 hours'),
           'recent', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'action', a.action, 'module', a.module, 'description', a.description, 'actorName', u.full_name, 'createdAt', a.created_at) ORDER BY a.created_at DESC) FROM (SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 8) a LEFT JOIN users u ON u.id = a.actor_user_id), '[]'::jsonb)
         ),
-        'mfsSettings', (SELECT jsonb_build_object('total', count(*)::int, 'active', count(*) FILTER (WHERE is_active)::int) FROM mfs_commission_settings)
+        'mfsSettings', (SELECT jsonb_build_object('total', count(*)::int, 'active', count(*) FILTER (WHERE is_active)::int) FROM mfs_commission_settings),
+        'referrals', jsonb_build_object(
+          'totalReferredAgents', (SELECT count(*)::int FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name IN ('AGENT', 'STAR') AND u.deleted_at IS NULL AND u.referred_by_agent_id IS NOT NULL),
+          'successfulReferrals', (SELECT count(*)::int FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name IN ('AGENT', 'STAR') AND u.deleted_at IS NULL AND u.referred_by_agent_id IS NOT NULL AND u.security_deposit_approved_at IS NOT NULL),
+          'pendingBonus', COALESCE((SELECT sum(bonus_amount) FROM referral_rewards WHERE status = 'PENDING'), 0),
+          'approvedBonus', COALESCE((SELECT sum(bonus_amount) FROM referral_rewards WHERE status = 'APPROVED'), 0),
+          'paidWithdrawals', COALESCE((SELECT sum(amount) FROM referral_withdrawals WHERE status = 'PAID'), 0),
+          'pendingWithdrawals', COALESCE((SELECT sum(amount) FROM referral_withdrawals WHERE status IN ('PENDING', 'PROCESSING')), 0),
+          'pendingWithdrawalsCount', (SELECT count(*)::int FROM referral_withdrawals WHERE status IN ('PENDING', 'PROCESSING')),
+          'availableWalletBalance', COALESCE((SELECT sum(available_balance) FROM referral_wallets), 0),
+          'reservedWalletBalance', COALESCE((SELECT sum(reserved_balance) FROM referral_wallets), 0)
+        )
       ) AS overview
     `) as Array<{ overview: Record<string, unknown> }>;
 

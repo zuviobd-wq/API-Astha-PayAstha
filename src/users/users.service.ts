@@ -76,10 +76,44 @@ export class UsersService {
     return map;
   }
 
+  private async resolveReferrersForUsers(
+    referrerIds: Array<number | null | undefined>,
+  ) {
+    const uniqueIds = Array.from(
+      new Set(
+        referrerIds.filter((id): id is number => typeof id === 'number' && id > 0),
+      ),
+    );
+    const map = new Map<
+      number,
+      { id: number; fullName: string; referralCode: string | null }
+    >();
+    if (uniqueIds.length === 0 || typeof this.userRepo?.find !== 'function') {
+      return map;
+    }
+    const referrers = await this.userRepo.find({
+      where: { id: In(uniqueIds) },
+      select: ['id', 'fullName', 'referralCode'],
+    });
+    for (const ref of referrers) {
+      map.set(ref.id, {
+        id: ref.id,
+        fullName: ref.fullName,
+        referralCode: ref.referralCode ?? null,
+      });
+    }
+    return map;
+  }
+
   private formatPublicUser(
     user: User,
     permissions: string[],
     category?: InvestmentPlan | null,
+    referredBy?: {
+      id: number;
+      fullName: string;
+      referralCode: string | null;
+    } | null,
   ) {
     const isCatA = user.agentCategory === AgentCategory.A;
     const isCatB = user.agentCategory === AgentCategory.B;
@@ -95,6 +129,11 @@ export class UsersService {
       fullName: user.fullName,
       email: user.email,
       phone: user.phone,
+      telegram: user.telegram ?? null,
+      referralCode: user.referralCode ?? null,
+      referredByAgentId: user.referredByAgentId ?? null,
+      referredByCode: referredBy?.referralCode ?? null,
+      referredByName: referredBy?.fullName ?? null,
       profileImage: user.profileImage,
       nidNumber: user.nidNumber ?? null,
       hasNidFrontImage: Boolean(user.nidFrontImageMimeType),
@@ -161,19 +200,23 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const [permissions, categoryMap] = await Promise.all([
+    const [permissions, categoryMap, referrerMap] = await Promise.all([
       this.permissionsService.getEffectivePermissionKeys(
         user.id,
         user.roleId,
         user.role.name,
       ),
       this.resolveCategoryForUsers([user.agentCategoryId]),
+      this.resolveReferrersForUsers([user.referredByAgentId]),
     ]);
 
     return this.formatPublicUser(
       user,
       permissions,
       user.agentCategoryId ? categoryMap.get(user.agentCategoryId) ?? null : null,
+      user.referredByAgentId
+        ? referrerMap.get(user.referredByAgentId) ?? null
+        : null,
     );
   }
 
@@ -181,6 +224,7 @@ export class UsersService {
     actor: AuthenticatedUser,
     dto: UpdateMyProfileDto,
     meta: RequestMeta,
+    nidDocuments?: UploadedNidDocuments,
   ) {
     const user = await this.userRepo.findOne({
       where: { id: actor.id },
@@ -193,6 +237,7 @@ export class UsersService {
     const oldValues: Record<string, unknown> = {
       fullName: user.fullName,
       phone: user.phone,
+      telegram: user.telegram,
       profileImage: user.profileImage,
       nidNumber: user.nidNumber,
       businessName: user.businessName,
@@ -210,6 +255,11 @@ export class UsersService {
     if (dto.phone !== undefined) {
       const normalizedPhone = dto.phone?.trim() || null;
       if (normalizedPhone !== user.phone) {
+        if (user.phone) {
+          throw new ForbiddenException(
+            'Phone number is locked and cannot be changed. Contact support for assistance.',
+          );
+        }
         if (normalizedPhone !== null) {
           const existingPhone = await this.userRepo.findOne({
             where: { phone: normalizedPhone },
@@ -233,20 +283,59 @@ export class UsersService {
 
     if (dto.nidNumber !== undefined) {
       const normalizedNid = dto.nidNumber?.trim() || null;
-      if (normalizedNid && normalizedNid !== user.nidNumber) {
-        const existingNid = await this.userRepo.findOne({
-          where: { nidNumber: normalizedNid },
-          withDeleted: true,
-        });
-        if (existingNid && existingNid.id !== user.id) {
-          throw new ConflictException('NID number is already in use');
+      if (normalizedNid !== user.nidNumber) {
+        if (user.nidNumber) {
+          throw new ForbiddenException(
+            'NID number is locked and cannot be changed. Contact support for assistance.',
+          );
         }
+        if (normalizedNid) {
+          const existingNid = await this.userRepo.findOne({
+            where: { nidNumber: normalizedNid },
+            withDeleted: true,
+          });
+          if (existingNid && existingNid.id !== user.id) {
+            throw new ConflictException('NID number is already in use');
+          }
+        }
+        user.nidNumber = normalizedNid;
       }
-      user.nidNumber = normalizedNid;
     }
 
     if (dto.businessName !== undefined) {
       user.businessName = dto.businessName?.trim() || null;
+    }
+
+    if (dto.telegram !== undefined) {
+      const normalizedTelegram = dto.telegram?.trim() || null;
+      if (normalizedTelegram !== user.telegram) {
+        if (user.telegram) {
+          throw new ForbiddenException(
+            'Telegram contact is locked and cannot be changed. Contact support for assistance.',
+          );
+        }
+        user.telegram = normalizedTelegram;
+      }
+    }
+
+    const storedNidDocuments = parseNidDocuments(nidDocuments);
+    if (storedNidDocuments.nidFrontImage) {
+      if (user.nidFrontImageMimeType) {
+        throw new ForbiddenException(
+          'NID front image is already submitted and cannot be replaced.',
+        );
+      }
+      user.nidFrontImage = storedNidDocuments.nidFrontImage;
+      user.nidFrontImageMimeType = storedNidDocuments.nidFrontImageMimeType ?? null;
+    }
+    if (storedNidDocuments.nidBackImage) {
+      if (user.nidBackImageMimeType) {
+        throw new ForbiddenException(
+          'NID back image is already submitted and cannot be replaced.',
+        );
+      }
+      user.nidBackImage = storedNidDocuments.nidBackImage;
+      user.nidBackImageMimeType = storedNidDocuments.nidBackImageMimeType ?? null;
     }
 
     if (dto.address !== undefined) {
@@ -520,9 +609,10 @@ export class UsersService {
     }
 
     const [users, total] = await qb.getManyAndCount();
-    const categoryMap = await this.resolveCategoryForUsers(
-      users.map((u) => u.agentCategoryId),
-    );
+    const [categoryMap, referrerMap] = await Promise.all([
+      this.resolveCategoryForUsers(users.map((u) => u.agentCategoryId)),
+      this.resolveReferrersForUsers(users.map((u) => u.referredByAgentId)),
+    ]);
     const items = await Promise.all(
       users.map(async (u) => {
         const perms = await this.permissionsService.getEffectivePermissionKeys(
@@ -534,6 +624,9 @@ export class UsersService {
           u,
           perms,
           u.agentCategoryId ? categoryMap.get(u.agentCategoryId) ?? null : null,
+          u.referredByAgentId
+            ? referrerMap.get(u.referredByAgentId) ?? null
+            : null,
         );
       }),
     );
@@ -578,18 +671,22 @@ export class UsersService {
       }
     }
 
-    const [permissions, categoryMap] = await Promise.all([
+    const [permissions, categoryMap, referrerMap] = await Promise.all([
       this.permissionsService.getEffectivePermissionKeys(
         user.id,
         user.roleId,
         user.role.name,
       ),
       this.resolveCategoryForUsers([user.agentCategoryId]),
+      this.resolveReferrersForUsers([user.referredByAgentId]),
     ]);
     return this.formatPublicUser(
       user,
       permissions,
       user.agentCategoryId ? categoryMap.get(user.agentCategoryId) ?? null : null,
+      user.referredByAgentId
+        ? referrerMap.get(user.referredByAgentId) ?? null
+        : null,
     );
   }
 
@@ -631,6 +728,32 @@ export class UsersService {
       throw new NotFoundException('NID image not found');
     }
 
+    return { buffer, mimeType };
+  }
+
+  async getMyNidDocument(userId: number, side: NidDocumentSide) {
+    const user = await this.userRepo.findOne({
+      where: { id: userId },
+      select: {
+        id: true,
+        nidFrontImage: true,
+        nidFrontImageMimeType: true,
+        nidBackImage: true,
+        nidBackImageMimeType: true,
+      },
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    const buffer =
+      side === NidDocumentSide.FRONT ? user.nidFrontImage : user.nidBackImage;
+    const mimeType =
+      side === NidDocumentSide.FRONT
+        ? user.nidFrontImageMimeType
+        : user.nidBackImageMimeType;
+    if (!buffer || !mimeType) {
+      throw new NotFoundException('NID image not found');
+    }
     return { buffer, mimeType };
   }
 

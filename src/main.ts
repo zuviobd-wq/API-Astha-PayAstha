@@ -150,6 +150,8 @@ async function bootstrap() {
   // Align Node HTTP keep-alive above standard 60s load-balancer idle timeouts
   httpServer.keepAliveTimeout = 65_000;
   httpServer.headersTimeout = 66_000;
+  httpServer.requestTimeout = 30_000;
+  httpServer.maxRequestsPerSocket = 1000;
 
   const keepAliveUrl =
     configService.get<string>('KEEP_ALIVE_URL') ??

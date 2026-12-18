@@ -29,6 +29,13 @@ export class UpdateUserDto {
   @MaxLength(30)
   phone?: string | null;
 
+  @ApiPropertyOptional({ example: '@arafat_sky', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  telegram?: string | null;
+
   @ApiPropertyOptional({ example: 'https://cdn.example.com/avatar.png', nullable: true })
   @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
@@ -151,6 +158,13 @@ export class UpdateMyProfileDto {
   @MaxLength(30)
   phone?: string | null;
 
+  @ApiPropertyOptional({ example: '@arafat_sky', nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  telegram?: string | null;
+
   @ApiPropertyOptional({ example: 'https://cdn.example.com/avatar.png', nullable: true })
   @Transform(({ value }) => (value === '' ? null : value))
   @IsOptional()
@@ -164,6 +178,24 @@ export class UpdateMyProfileDto {
   @IsString()
   @MaxLength(50)
   nidNumber?: string | null;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional replacement NID front image, stored privately',
+  })
+  @Allow()
+  @IsOptional()
+  nidFrontImage?: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'binary',
+    description: 'Optional replacement NID back image, stored privately',
+  })
+  @Allow()
+  @IsOptional()
+  nidBackImage?: string;
 
   @ApiPropertyOptional({ example: 'AsthaPay Agent Enterprise', nullable: true })
   @Transform(({ value }) => (value === '' ? null : value))

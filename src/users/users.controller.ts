@@ -76,22 +76,55 @@ export class UsersController {
   }
 
   @Patch('me')
+  @UseInterceptors(NidDocumentUploadInterceptor)
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiSecurity('csrf')
-  @ApiOperation({ summary: 'Update authenticated user own profile (all fields except email)' })
+  @ApiOperation({ summary: 'Update authenticated user own profile (including NID images)' })
   async updateMyProfile(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateMyProfileDto,
+    @UploadedFiles() files: UploadedNidDocuments | undefined,
     @Req() req: Request,
   ) {
-    const data = await this.usersService.updateMyProfile(user, dto, {
-      ipAddress: extractClientIp(req),
-      userAgent: extractUserAgent(req),
-    });
+    const data = await this.usersService.updateMyProfile(
+      user,
+      dto,
+      {
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req),
+      },
+      files,
+    );
     return {
       success: true,
       message: 'Profile updated successfully',
       data,
     };
+  }
+
+  @Get('me/nid-documents/:side')
+  @ApiProduces('image/jpeg', 'image/png', 'image/webp')
+  @ApiOperation({ summary: 'Get authenticated user own NID image' })
+  async getMyNidDocument(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('side', new ParseEnumPipe(NidDocumentSide)) side: NidDocumentSide,
+    @Res() res: Response,
+  ) {
+    const image = await this.usersService.getMyNidDocument(actor.id, side);
+    const extension =
+      image.mimeType === 'image/png'
+        ? 'png'
+        : image.mimeType === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    res.set({
+      'Content-Type': image.mimeType,
+      'Content-Length': image.buffer.length.toString(),
+      'Content-Disposition': `inline; filename="nid-${side}.${extension}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(image.buffer);
   }
 
   @Get('me/permissions')

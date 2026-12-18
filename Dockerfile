@@ -15,4 +15,4 @@ COPY --from=build --chown=app:app /app/package.json ./package.json
 COPY --from=build --chown=app:app /app/dist ./dist
 USER app
 EXPOSE 5000
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/cluster.js"]

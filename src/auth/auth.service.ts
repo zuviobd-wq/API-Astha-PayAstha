@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -12,6 +13,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { CookieOptions, Response } from 'express';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { ReferralsService } from '../referrals/referrals.service.js';
 import { RoleName } from '../common/enums/role-name.enum.js';
 import { AgentCategory } from '../common/enums/agent-category.enum.js';
 import { UserStatus } from '../common/enums/user-status.enum.js';
@@ -88,6 +90,7 @@ export class AuthService {
     private readonly sessionsService: SessionsService,
     private readonly permissionsService: PermissionsService,
     private readonly auditLogsService: AuditLogsService,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   private get accessSecret(): string {
@@ -374,27 +377,64 @@ export class AuthService {
       );
     }
 
+    let referredByAgentId: number | null = null;
+    if (dto.referralCode?.trim() && this.referralsService) {
+      try {
+        const validatedRef = await this.referralsService.validateReferralCode(
+          dto.referralCode,
+        );
+        referredByAgentId = validatedRef.referrer.id;
+      } catch {
+        referredByAgentId = null;
+      }
+    }
+
     const passwordHash = await hashPassword(dto.password);
-    const createdUser = await this.userRepo.save(
-      this.userRepo.create({
-        fullName: dto.fullName.trim(),
-        email: normalizedEmail,
-        phone: dto.phone?.trim() || null,
-        nidNumber: dto.nidNumber?.trim() || null,
-        ...parseNidDocuments(nidDocuments),
-        businessName: dto.businessName?.trim() || null,
-        address: dto.address?.trim() || null,
-        password: passwordHash,
-        roleId: agentRole.id,
-        agentCategory:
-          selectedCategory.categoryTier as unknown as AgentCategory,
-        agentCategoryId: selectedCategory.id,
-        status: UserStatus.ACTIVE,
-        createdIp: meta.ipAddress,
-        createdUserAgent: meta.userAgent,
-        updatedIp: meta.ipAddress,
-        updatedUserAgent: meta.userAgent,
-      }),
+    const now = new Date();
+    const generatedReferralCode = this.referralsService
+      ? await this.referralsService.generateUniqueReferralCode()
+      : null;
+
+    const createdUser = await this.userRepo.manager.transaction(
+      async (manager) => {
+        const userRepo = manager.getRepository(User);
+        const saved = await userRepo.save(
+          userRepo.create({
+            fullName: dto.fullName.trim(),
+            email: normalizedEmail,
+            phone: dto.phone?.trim() || null,
+            telegram: dto.telegram.trim(),
+            nidNumber: dto.nidNumber?.trim() || null,
+            ...parseNidDocuments(nidDocuments),
+            businessName: dto.businessName?.trim() || null,
+            address: dto.address?.trim() || null,
+            password: passwordHash,
+            roleId: agentRole.id,
+            agentCategory:
+              selectedCategory.categoryTier as unknown as AgentCategory,
+            agentCategoryId: selectedCategory.id,
+            status: UserStatus.ACTIVE,
+            referralCode: generatedReferralCode,
+            referredByAgentId,
+            referralCreatedAt: referredByAgentId ? now : null,
+            createdIp: meta.ipAddress,
+            createdUserAgent: meta.userAgent,
+            updatedIp: meta.ipAddress,
+            updatedUserAgent: meta.userAgent,
+          }),
+        );
+
+        if (referredByAgentId && this.referralsService) {
+          await this.referralsService.createPendingRewardsForRegisteredAgent(
+            manager,
+            saved.id,
+            referredByAgentId,
+            now,
+          );
+        }
+
+        return saved;
+      },
     );
 
     await this.auditLogsService.record({

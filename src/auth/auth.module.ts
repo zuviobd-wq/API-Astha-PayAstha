@@ -8,6 +8,7 @@ import { Permission } from '../permissions/entities/permission.entity.js';
 import { UserPermission } from '../permissions/entities/user-permission.entity.js';
 import { Role } from '../roles/entities/role.entity.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
+import { ReferralsModule } from '../referrals/referrals.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { InvestmentPlan } from '../investment-plans/entities/investment-plan.entity.js';
 import { AuthController } from './auth.controller.js';
@@ -32,6 +33,7 @@ import { LocalStrategy } from './strategies/local.strategy.js';
     PermissionsModule,
     SessionsModule,
     AuditLogsModule,
+    ReferralsModule,
   ],
   controllers: [AuthController],
   providers: [

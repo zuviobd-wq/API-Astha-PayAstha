@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Decimal } from 'decimal.js';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { ReferralsService } from '../referrals/referrals.service.js';
 import { PlanStatus } from '../common/enums/investment.enum.js';
 import { AgentCategory } from '../common/enums/agent-category.enum.js';
 import { CategoryTier } from '../common/enums/category-tier.enum.js';
@@ -34,6 +35,7 @@ export class SecurityDepositsService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly dataSource: DataSource,
     private readonly audit: AuditLogsService,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   private async recordDepositBalanceMovement(
@@ -402,6 +404,7 @@ export class SecurityDepositsService {
       const agent = await users.createQueryBuilder('u').setLock('pessimistic_write').where('u.id = :id', { id: payment.agentId }).getOne();
       if (!agent) throw new NotFoundException('Agent not found');
       let availableBalance: string | null = null;
+      const wasAlreadyApproved = agent.securityDepositApprovedAt !== null;
       if (decision === 'approve') {
         payment.status = SecurityDepositStatus.APPROVED;
         agent.securityDepositAmount = new Decimal(agent.securityDepositAmount ?? 0).plus(payment.amount).toFixed(2);
@@ -444,6 +447,14 @@ export class SecurityDepositsService {
           paymentScreenshotUrl: saved.proofImageUrl,
         }, saved.reviewedAt ?? new Date());
         availableBalance = balanceMovement.balanceAfter;
+        if (!wasAlreadyApproved && this.referralsService) {
+          await this.referralsService.activateRewardsForApprovedDeposit(
+            manager,
+            agent.id,
+            saved.id,
+            saved.reviewedAt ?? new Date(),
+          );
+        }
       }
       await notifications.save(notifications.create({ agentId: agent.id, mfsTransactionId: null, securityDepositPaymentId: saved.id, notificationType: `SECURITY_DEPOSIT_${decision.toUpperCase()}`, title: decision === 'approve' ? 'Security deposit approved' : 'Security deposit rejected', message: decision === 'approve' ? `Your ৳${payment.amount} deposit was added to available balance. Available balance: ৳${availableBalance}; security deposit limit: ৳${agent.securityDepositAmount}.` : `Your ৳${payment.amount} security deposit was rejected. Reason: ${reason}`, isRead: false }));
       return { payment: saved, agentId: agent.id };

@@ -29,6 +29,7 @@ import { SessionsModule } from './sessions/sessions.module.js';
 import { UsersModule } from './users/users.module.js';
 import { WithdrawalsModule } from './withdrawals/withdrawals.module.js';
 import { SecurityDepositsModule } from './security-deposits/security-deposits.module.js';
+import { ReferralsModule } from './referrals/referrals.module.js';
 import { HealthController } from './health/health.controller.js';
 import { RedisThrottlerStorage } from './throttling/redis-throttler-storage.js';
 import { AppThrottlingModule } from './throttling/throttling.module.js';
@@ -66,6 +67,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
           max: Number(config.get<string>('DATABASE_POOL_MAX', '20')),
           idleTimeoutMillis: 30000,
           connectionTimeoutMillis: 10000,
+          query_timeout: Number(
+            config.get<string>('DATABASE_QUERY_TIMEOUT_MS', '30000'),
+          ),
           keepAlive: true,
         },
         migrations: [path.join(import.meta.dirname, 'database/migrations/*.js')],
@@ -90,6 +94,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ContactInquiriesModule,
     WithdrawalsModule,
     SecurityDepositsModule,
+    ReferralsModule,
     AboutModule,
     // Distributed tracing, auto-correlated logs, request/job metrics, error
     // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com,

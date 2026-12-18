@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
@@ -15,6 +15,36 @@ import {
   PASSWORD_MIN_LENGTH,
   PASSWORD_POLICY_MESSAGE,
 } from '../../users/dto/create-user.dto.js';
+
+function normalizeOptionalReferralCode(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'null' || lower === 'undefined') return undefined;
+  if (trimmed.includes('ref=')) {
+    try {
+      const parsed = new URL(
+        trimmed.startsWith('http')
+          ? trimmed
+          : `https://asthapay.site/${trimmed.replace(/^\/+/, '')}`,
+      );
+      const ref = parsed.searchParams.get('ref')?.trim();
+      return ref ? ref.toUpperCase() : undefined;
+    } catch {
+      const match = /[?&]ref=([^&\s]+)/i.exec(trimmed);
+      if (match?.[1]) {
+        const extracted = decodeURIComponent(match[1]).trim().toUpperCase();
+        return extracted || undefined;
+      }
+      return undefined;
+    }
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed.toUpperCase();
+}
 
 export class RegisterDto {
   @ApiProperty({ example: 3, description: 'Selected active service category ID' })
@@ -43,6 +73,13 @@ export class RegisterDto {
   @IsString()
   @MaxLength(30)
   phone?: string;
+
+  @ApiProperty({ example: '@arafat_sky', description: 'Telegram number or username' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty({ message: 'Telegram number or username is required' })
+  @MaxLength(100)
+  telegram: string;
 
   @ApiPropertyOptional({ example: '19951234567890' })
   @IsOptional()
@@ -79,6 +116,13 @@ export class RegisterDto {
   @IsString()
   @MaxLength(500)
   address?: string;
+
+  @ApiPropertyOptional({ example: 'SP8K3M9Q', description: 'Optional referring agent referral code' })
+  @Transform(({ value }) => normalizeOptionalReferralCode(value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(20, { message: 'Referral code must be at most 20 characters' })
+  referralCode?: string;
 
   @ApiProperty({
     example: 'Correct-Horse-Battery-Staple',
@@ -132,6 +176,13 @@ export class ResetPasswordDto {
   @IsString()
   @IsNotEmpty()
   token: string;
+
+  @ApiPropertyOptional({ example: 'SP8K3M9Q', description: 'Optional referring agent referral code' })
+  @Transform(({ value }) => normalizeOptionalReferralCode(value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(20, { message: 'Referral code must be at most 20 characters' })
+  referralCode?: string;
 
   @ApiProperty({
     example: 'Correct-Horse-Battery-Staple',

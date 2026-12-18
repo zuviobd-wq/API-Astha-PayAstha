@@ -872,9 +872,10 @@ export class MfsCommissionsService {
       this.dataSource.getRepository(AgentPaymentAccount).find({
         where: {
           agentId: In(agentIds),
+          isActive: true,
           deletedAt: IsNull(),
         },
-        order: { isActive: 'DESC', id: 'ASC' },
+        order: { id: 'ASC' },
       }),
       this.txRepo
         .createQueryBuilder('tx')
@@ -1626,6 +1627,42 @@ export class MfsCommissionsService {
             throw new BadRequestException(
               'Agent must have an approved security deposit before receiving a Cash-in.',
             );
+          }
+          const agentAccountRepo = manager.getRepository(AgentPaymentAccount);
+          if (typeof agentAccountRepo?.find === 'function') {
+            const activeAgentAccounts = await agentAccountRepo.find({
+              where: {
+                agentId,
+                isActive: true,
+                deletedAt: IsNull(),
+              },
+              order: { id: 'ASC' },
+            });
+            if (activeAgentAccounts.length === 0) {
+              throw new BadRequestException(
+                'Agent must add an active Bank or Mobile Banking payment account before receiving Cash-in.',
+              );
+            }
+            const normalizedNumber = destinationPaymentNumber.trim().toLowerCase();
+            const normalizedMethod = resolvedMethodName.trim().toLowerCase();
+            const hasMatchingAccount = activeAgentAccounts.some((acc) => {
+              const accNumber = acc.accountNumber.trim().toLowerCase();
+              if (accNumber !== normalizedNumber) return false;
+              const accProvider = (
+                acc.methodType === 'BANK'
+                  ? (acc.bankName?.trim() || 'Bank')
+                  : (acc.providerName?.trim() || 'Mobile Banking')
+              ).toLowerCase();
+              return (
+                accProvider === normalizedMethod ||
+                (acc.methodType === 'BANK' && normalizedMethod === 'bank')
+              );
+            });
+            if (!hasMatchingAccount) {
+              throw new BadRequestException(
+                'Cash-in payment method and account must match an active Bank or Mobile Banking account added by the agent.',
+              );
+            }
           }
           const maximumCashIn = Decimal.max(
             0,
