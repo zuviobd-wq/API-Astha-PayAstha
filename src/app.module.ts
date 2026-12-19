@@ -74,10 +74,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
           keepAlive: true,
         },
         migrations: [path.join(import.meta.dirname, 'database/migrations/*.js')],
+        // Keep migrations out of the web process startup path. Production
+        // deployments run them with `migration:run:prod` before serving traffic.
         migrationsRun:
-          config.get<string>('DATABASE_MIGRATIONS_RUN') === 'true' ||
-          (config.get<string>('NODE_ENV') === 'production' &&
-            config.get<string>('DATABASE_MIGRATIONS_RUN') !== 'false'),
+          config.get<string>('DATABASE_MIGRATIONS_RUN') === 'true',
       }),
     }),
     RedisCacheModule,
