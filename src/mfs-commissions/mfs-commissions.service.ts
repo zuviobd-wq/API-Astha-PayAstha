@@ -3334,6 +3334,7 @@ export class MfsCommissionsService {
     channelCode?: MfsChannelCode | string;
     transactionType?: MfsTransactionType;
     status?: MfsTransactionStatus;
+    amount?: string;
     dateFrom?: string;
     dateTo?: string;
     paymentMethodId?: number;
@@ -3379,6 +3380,9 @@ export class MfsCommissionsService {
     }
     if (options.status) {
       qb.andWhere('tx.status = :status', { status: options.status });
+    }
+    if (options.amount !== undefined && options.amount.trim() !== '') {
+      qb.andWhere('tx.amount = :amount', { amount: options.amount.trim() });
     }
     if (options.dateFrom) {
       qb.andWhere('tx.transactionDate >= :dateFrom', {

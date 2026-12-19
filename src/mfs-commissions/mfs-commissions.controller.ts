@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
@@ -18,7 +19,6 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { BadRequestException } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../common/decorators/permissions.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -458,14 +458,19 @@ export class MfsCommissionsController {
     @Query('status') status?: MfsTransactionStatus,
     @Query('agentId') agentId?: string,
     @Query('transactionType') transactionType?: MfsTransactionType,
+    @Query('amount') amount?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
+    if (amount !== undefined && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) {
+      throw new BadRequestException('Amount must be a non-negative number.');
+    }
     const data = await this.mfsService.listTransactions({
       adminCashOperationRequestOnly: true,
       status,
       agentId: agentId ? Number(agentId) : undefined,
       transactionType,
+      amount,
       page: page ? Number(page) : undefined,
       limit: limit ? Number(limit) : undefined,
     });
