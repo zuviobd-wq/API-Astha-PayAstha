@@ -146,7 +146,15 @@ async function bootstrap() {
     });
   }
 
-  const httpServer = await app.listen(configService.get<number>('PORT', 5000));
+  // Environment variables are strings. Convert PORT before calling listen so
+  // Node binds a TCP port instead of treating a numeric string as a socket path.
+  const configuredPort = configService.get<string | number>('PORT', 5000);
+  const port = Number(configuredPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('PORT must be an integer between 1 and 65535');
+  }
+
+  const httpServer = await app.listen(port, '0.0.0.0');
   // Align Node HTTP keep-alive above standard 60s load-balancer idle timeouts
   httpServer.keepAliveTimeout = 65_000;
   httpServer.headersTimeout = 66_000;

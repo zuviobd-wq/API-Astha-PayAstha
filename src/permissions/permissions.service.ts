@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   type OnModuleInit,
 } from '@nestjs/common';
@@ -27,6 +28,8 @@ export interface RequestMeta {
 
 @Injectable()
 export class PermissionsService implements OnModuleInit {
+  private readonly logger = new Logger(PermissionsService.name);
+
   constructor(
     @InjectRepository(Permission)
     private readonly permissionRepo: Repository<Permission>,
@@ -46,8 +49,11 @@ export class PermissionsService implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     try {
       await this.ensureCatalogPermissionsExist();
-    } catch {
-      // Do not block startup if DB is temporarily unreachable during boot
+    } catch (error) {
+      this.logger.error(
+        'Failed to ensure catalog permissions exist during startup',
+        error instanceof Error ? error.stack : String(error),
+      );
     }
   }
 
