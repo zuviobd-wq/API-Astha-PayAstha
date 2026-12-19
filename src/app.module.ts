@@ -6,6 +6,7 @@ import { createObserveModule } from '@nestjs/observe';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { normalizePostgresUrl } from './database/normalize-postgres-url.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AboutModule } from './about/about.module.js';
@@ -56,7 +57,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
-        url: config.get<string>('DATABASE_URL'),
+        url: normalizePostgresUrl(config.get<string>('DATABASE_URL')),
         autoLoadEntities: true,
         synchronize: false,
         ssl:
